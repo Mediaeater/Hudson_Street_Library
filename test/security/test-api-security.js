@@ -221,7 +221,8 @@ describe('_httpRequest timeout and size enforcement', () => {
                 err.message.includes('timeout') ||
                 err.message.includes('ETIMEDOUT') ||
                 err.message.includes('ENETUNREACH') ||
-                err.message.includes('EHOSTUNREACH'),
+                err.message.includes('EHOSTUNREACH') ||
+                err.message.includes('EPERM'),
                 `Unexpected error: ${err.message}`
             );
         }

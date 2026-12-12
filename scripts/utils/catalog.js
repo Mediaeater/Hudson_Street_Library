@@ -227,20 +227,52 @@ function structuralPass(entries) {
     return canonical;
 }
 
+// mtime+size keyed catalog cache: eliminates N+1 CSV re-reads across Eleventy
+// global data, _data modules, and post-build outputs while auto-invalidating
+// whenever wings.json or any catalog/*.csv changes on disk.
+const catalogCache = new Map();
+
+function clearCatalogCache() {
+    catalogCache.clear();
+}
+
+function catalogFingerprint(dataDir) {
+    const wingsPath = path.join(dataDir, WINGS_FILE);
+    if (!fs.existsSync(wingsPath)) return null;
+    const parts = [];
+    const ws = fs.statSync(wingsPath);
+    parts.push(`w:${ws.mtimeMs}:${ws.size}`);
+    const dir = path.join(dataDir, CATALOG_SUBDIR);
+    if (fs.existsSync(dir)) {
+        const csvs = fs.readdirSync(dir).filter(f => f.endsWith('.csv')).sort();
+        for (const name of csvs) {
+            const st = fs.statSync(path.join(dir, name));
+            parts.push(`${name}:${st.mtimeMs}:${st.size}`);
+        }
+    }
+    return parts.join('|');
+}
+
 /**
  * Load every catalogue file and merge into one array.
  * @param {{dataDir?: string}} [options]
  * @returns {Promise<{data: Object[], files: {slug, file, rows}[], wings: Object[], columns: string[]}>}
  */
 async function loadCatalog(options = {}) {
-    const dataDir = options.dataDir || DATA_DIR;
+    const dataDir = path.resolve(options.dataDir || DATA_DIR);
+    const fp = catalogFingerprint(dataDir);
+    const hit = fp && catalogCache.get(dataDir);
+    if (hit && hit.fp === fp) return hit.value;
+
     const entries = listCatalogFiles(dataDir);
     const columns = structuralPass(entries);
     const parts = [];
     for (const entry of entries) {
         parts.push({ ...entry, result: await CSVHandler.readBooks(entry.file) });
     }
-    return { ...assemble(parts), wings: entries.map(e => e.wing), columns };
+    const value = { ...assemble(parts), wings: entries.map(e => e.wing), columns };
+    if (fp) catalogCache.set(dataDir, { fp, value });
+    return value;
 }
 
 /**
@@ -248,11 +280,17 @@ async function loadCatalog(options = {}) {
  * @param {{dataDir?: string}} [options]
  */
 function loadCatalogSync(options = {}) {
-    const dataDir = options.dataDir || DATA_DIR;
+    const dataDir = path.resolve(options.dataDir || DATA_DIR);
+    const fp = catalogFingerprint(dataDir);
+    const hit = fp && catalogCache.get(dataDir);
+    if (hit && hit.fp === fp) return hit.value;
+
     const entries = listCatalogFiles(dataDir);
     const columns = structuralPass(entries);
     const parts = entries.map(entry => ({ ...entry, result: CSVHandler.readBooksSync(entry.file) }));
-    return { ...assemble(parts), wings: entries.map(e => e.wing), columns };
+    const value = { ...assemble(parts), wings: entries.map(e => e.wing), columns };
+    if (fp) catalogCache.set(dataDir, { fp, value });
+    return value;
 }
 
 /**
@@ -550,6 +588,7 @@ module.exports = {
     listCatalogFiles,
     loadCatalog,
     loadCatalogSync,
+    clearCatalogCache,
     resolveWing,
     defaultWing,
     wingFile,

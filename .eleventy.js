@@ -2,16 +2,12 @@
 const fs = require("fs");
 const path = require("path");
 const slugify = require("slugify");
-// eleventy-img 7 is ESM-only; require() returns the namespace, the callable is .default
-const Image = require("@11ty/eleventy-img").default;
-const { loadCatalog, writeMergedCsv, writeCatalogIndexCsv, writeBooksJson, loadWings } = require("./scripts/utils/catalog");
+const { loadCatalog, writeMergedCsv, writeCatalogIndexCsv, writeBooksJson, loadWings, clearCatalogCache } = require("./scripts/utils/catalog");
 const { coverSrc, hasCover, existingCoverPath } = require("./scripts/utils/cover-path");
 const { resetIndex, tagUrl, recordLinks } = require("./scripts/utils/collections-index");
 const { FACETS } = require("./scripts/utils/tag-vocabulary");
 const { verifiedRowDates } = require("./scripts/utils/row-dates");
 const { shrinkImages } = require("./scripts/utils/web-images");
-
-const { exec } = require("child_process");
 
 // --- Parse accession date to sortable format ---
 // SECURITY: Hardened against ReDoS (OWASP: Input Validation)
@@ -104,7 +100,10 @@ module.exports = function(eleventyConfig) {
 
   // The collections index is memoised for the length of one build. Drop it
   // before each build so --serve sees catalogue and config edits.
-  eleventyConfig.on("eleventy.before", () => resetIndex());
+  eleventyConfig.on("eleventy.before", () => {
+    resetIndex();
+    clearCatalogCache();
+  });
 
   // Disable reserved data property checking to allow custom collections
   eleventyConfig.setFreezeReservedData(false);
@@ -153,49 +152,81 @@ module.exports = function(eleventyConfig) {
     });
   });
 
-  // --- Sort One Picture Book volumes by volume number ---
-  eleventyConfig.addFilter("sortByVolume", function(books) {
-    if (!Array.isArray(books)) return books;
-
-    return books.sort((a, b) => {
-      // Extract volume number from title (e.g., "One Picture Book Two Vol 52: ..." -> 52)
-      const volRegex = /Vol (\d+)/i;
-      const matchA = a.title?.match(volRegex);
-      const matchB = b.title?.match(volRegex);
-
-      if (!matchA && !matchB) return 0;
-      if (!matchA) return 1;
-      if (!matchB) return -1;
-
-      const volA = parseInt(matchA[1], 10);
-      const volB = parseInt(matchB[1], 10);
-
-      // Sort descending (higher volume numbers first)
-      return volB - volA;
-    });
-  });
-
   // --- Filter books by same author (excluding current book) ---
   // Same author = same surname AND same first name. Surname alone put Michael
   // Williams in Christopher Williams's "More by" row. A row with no first name
   // (mononyms, collectives) still matches on surname. The title fallback looks
   // for the full name, so "Michael Williams: …" no longer matches any Williams.
-  function sameAuthor(b, authorLast, authorFirst) {
-    const norm = s => String(s || '').trim().toLowerCase();
-    const last = norm(authorLast), first = norm(authorFirst);
-    if (norm(b.author_last) === last) {
-      const bf = norm(b.author_first);
-      if (!first || !bf || bf === first) return true;
+  // Pre-normalized index + per-(last,first) memoization shared by both
+  // otherBooksByAuthor and countByAuthor eliminates ~5,958 full O(N) scans.
+  const normAuthorStr = s => String(s || '').trim().toLowerCase();
+  const authorIndexCache = new WeakMap();
+
+  function getAuthorIndex(books) {
+    let idx = authorIndexCache.get(books);
+    if (idx) return idx;
+    const byLast = new Map();
+    const titles = new Array(books.length);
+    for (let i = 0; i < books.length; i++) {
+      const b = books[i];
+      const last = normAuthorStr(b.author_last);
+      const first = normAuthorStr(b.author_first);
+      const entry = { book: b, id: String(b.id), last, first, title: normAuthorStr(b.title) };
+      titles[i] = entry;
+      if (last) {
+        let list = byLast.get(last);
+        if (!list) { list = []; byLast.set(last, list); }
+        list.push(entry);
+      }
     }
+    idx = { byLast, titles, queryCache: new Map() };
+    authorIndexCache.set(books, idx);
+    return idx;
+  }
+
+  function getAuthorMatches(books, authorLast, authorFirst) {
+    const idx = getAuthorIndex(books);
+    const last = normAuthorStr(authorLast);
+    const first = normAuthorStr(authorFirst);
+    const key = `${last}\0${first}`;
+    let matches = idx.queryCache.get(key);
+    if (matches) return matches;
+
     const name = first ? `${first} ${last}` : last;
-    return name.length >= 4 && norm(b.title).includes(name);
+    const checkTitle = name.length >= 4;
+    const matchedSet = new Set();
+    const byLastList = idx.byLast.get(last);
+    if (byLastList) {
+      for (let i = 0; i < byLastList.length; i++) {
+        const e = byLastList[i];
+        if (!first || !e.first || e.first === first) {
+          matchedSet.add(e.book);
+        }
+      }
+    }
+    if (checkTitle) {
+      for (let i = 0; i < idx.titles.length; i++) {
+        const e = idx.titles[i];
+        if (!matchedSet.has(e.book) && e.title.includes(name)) {
+          matchedSet.add(e.book);
+        }
+      }
+    }
+    // Preserve catalog order
+    matches = matchedSet.size ? books.filter(b => matchedSet.has(b)) : [];
+    idx.queryCache.set(key, matches);
+    return matches;
   }
 
   eleventyConfig.addFilter("otherBooksByAuthor", function(books, authorLast, currentId, authorFirst) {
     if (!books || !authorLast) return [];
-    return books
-      .filter(b => String(b.id) !== String(currentId) && sameAuthor(b, authorLast, authorFirst))
-      .slice(0, 12);
+    const cid = String(currentId);
+    const matches = getAuthorMatches(books, authorLast, authorFirst);
+    const out = [];
+    for (let i = 0; i < matches.length && out.length < 12; i++) {
+      if (String(matches[i].id) !== cid) out.push(matches[i]);
+    }
+    return out;
   });
 
   // --- Filter: scope a book list to one wing ---
@@ -205,98 +236,118 @@ module.exports = function(eleventyConfig) {
   // unchanged. Surfaces that are deliberately global (search, sitemaps, the
   // JSON API, item-page generation) simply don't call it.
   const DEFAULT_WING = loadWings().find(w => w.isDefault).slug;
+  const wingSliceCache = new WeakMap();
   eleventyConfig.addFilter("inWing", function(books, slug) {
     if (!Array.isArray(books)) return [];
     if (slug === '*') return books; // a config with allWings spans the whole catalogue
+    let perWing = wingSliceCache.get(books);
+    if (!perWing) {
+      perWing = new Map();
+      wingSliceCache.set(books, perWing);
+    }
+    const key = Array.isArray(slug) ? `arr:${slug.join(',')}` : (slug || DEFAULT_WING);
+    let cached = perWing.get(key);
+    if (cached) return cached;
     // An array names several wings: the art Recently Added page reads
     // ['art', 'ephemera'] so new ephemera objects surface beside new books.
-    if (Array.isArray(slug)) return books.filter(b => slug.includes(b.collection));
-    const wing = slug || DEFAULT_WING;
-    return books.filter(b => b.collection === wing);
+    cached = Array.isArray(slug)
+      ? books.filter(b => slug.includes(b.collection))
+      : books.filter(b => b.collection === (slug || DEFAULT_WING));
+    perWing.set(key, cached);
+    return cached;
   });
 
   // --- Find related books based on metadata (collection_grouping, tags, classification) ---
+  // Uses a per-array inverted index (WeakMap) so scoring runs in O(candidates)
+  // rather than O(N^2) across all ~3,000 books.
+  const BROAD_CATEGORIES = new Set(['photography', 'art', 'magazines']);
+  const relatedIndexCache = new WeakMap();
+
+  function getRelatedIndex(books) {
+    let idx = relatedIndexCache.get(books);
+    if (idx) return idx;
+    const byGrouping = new Map();
+    const byTag = new Map();
+    const byClassification = new Map();
+    const byPublisher = new Map();
+    const byAuthor = new Map();
+
+    const add = (map, key, bookIdx) => {
+      let arr = map.get(key);
+      if (!arr) { arr = []; map.set(key, arr); }
+      arr.push(bookIdx);
+    };
+
+    for (let i = 0; i < books.length; i++) {
+      const b = books[i];
+      if (b.collection_grouping) add(byGrouping, b.collection_grouping, i);
+      if (b.classification) add(byClassification, b.classification, i);
+      if (b.publisher) add(byPublisher, b.publisher, i);
+      if (b.author_last) add(byAuthor, b.author_last, i);
+      if (b.tags) {
+        const rawTags = b.tags.toLowerCase().split(',');
+        for (let j = 0; j < rawTags.length; j++) {
+          const tag = rawTags[j].trim();
+          if (tag && !BROAD_CATEGORIES.has(tag)) {
+            add(byTag, tag, i);
+          }
+        }
+      }
+    }
+    idx = { byGrouping, byTag, byClassification, byPublisher, byAuthor };
+    relatedIndexCache.set(books, idx);
+    return idx;
+  }
+
   eleventyConfig.addFilter("relatedBooks", function(books, currentBook, limit = 12) {
     if (!books || !currentBook) return [];
 
+    const idx = getRelatedIndex(books);
     const currentId = String(currentBook.id);
+    const scores = new Map();
 
-    // Pre-process current book's tags for faster comparison
-    const currentTags = currentBook.tags
-      ? currentBook.tags.toLowerCase().split(',').map(t => t.trim())
-      : [];
-    const currentTagsSet = new Set(currentTags);
-
-    // Broad categories that shouldn't dominate scoring
-    const broadCategories = new Set(['photography', 'art', 'magazines']);
-
-    const scored = [];
-    const authorCounts = {}; // Track books per author to ensure diversity
-
-    // Process each book
-    for (let i = 0; i < books.length; i++) {
-      const b = books[i];
-
-      // Skip current book
-      if (String(b.id) === currentId) continue;
-
-      let score = 0;
-
-      // Same collection_grouping (reduced score for broad categories)
-      if (currentBook.collection_grouping &&
-          b.collection_grouping &&
-          b.collection_grouping === currentBook.collection_grouping) {
-        const isBroad = broadCategories.has(currentBook.collection_grouping.toLowerCase());
-        score += isBroad ? 3 : 10; // Only +3 for broad categories, +10 for specific
+    const addPoints = (list, pts) => {
+      if (!list) return;
+      for (let i = 0; i < list.length; i++) {
+        const bi = list[i];
+        scores.set(bi, (scores.get(bi) || 0) + pts);
       }
+    };
 
-      // Overlapping tags (+2 points per matching tag, skip very common ones)
-      if (currentTags.length > 0 && b.tags) {
-        const bookTags = b.tags.toLowerCase().split(',').map(t => t.trim());
-        let overlap = 0;
-        for (let j = 0; j < bookTags.length; j++) {
-          const tag = bookTags[j];
-          // Skip overly broad tags like "photography" alone
-          if (currentTagsSet.has(tag) && !broadCategories.has(tag)) {
-            overlap++;
-          }
+    if (currentBook.collection_grouping) {
+      const isBroad = BROAD_CATEGORIES.has(currentBook.collection_grouping.toLowerCase());
+      addPoints(idx.byGrouping.get(currentBook.collection_grouping), isBroad ? 3 : 10);
+    }
+
+    if (currentBook.tags) {
+      const seenCurrentTags = new Set();
+      const rawTags = currentBook.tags.toLowerCase().split(',');
+      for (let j = 0; j < rawTags.length; j++) {
+        const tag = rawTags[j].trim();
+        if (tag && !BROAD_CATEGORIES.has(tag) && !seenCurrentTags.has(tag)) {
+          seenCurrentTags.add(tag);
+          addPoints(idx.byTag.get(tag), 2);
         }
-        if (overlap > 0) {
-          score += overlap * 2;
-        }
-      }
-
-      // Same classification (+3 points)
-      if (currentBook.classification &&
-          b.classification &&
-          b.classification === currentBook.classification) {
-        score += 3;
-      }
-
-      // Same publisher (+2 points)
-      if (currentBook.publisher &&
-          b.publisher &&
-          b.publisher === currentBook.publisher) {
-        score += 2;
-      }
-
-      // Same author (fallback, +1 point)
-      if (currentBook.author_last &&
-          b.author_last &&
-          b.author_last === currentBook.author_last) {
-        score += 1;
-      }
-
-      // Only keep books with score >= 4 (minimum threshold)
-      if (score >= 4) {
-        scored.push({ book: b, score, author: b.author_last });
       }
     }
 
-    // Sort by score (descending)
-    scored.sort((a, b) => b.score - a.score);
+    if (currentBook.classification) addPoints(idx.byClassification.get(currentBook.classification), 3);
+    if (currentBook.publisher) addPoints(idx.byPublisher.get(currentBook.publisher), 2);
+    if (currentBook.author_last) addPoints(idx.byAuthor.get(currentBook.author_last), 1);
+
+    const scored = [];
+    for (const [bi, score] of scores) {
+      if (score < 4) continue;
+      const b = books[bi];
+      if (String(b.id) === currentId) continue;
+      scored.push({ book: b, score, idx: bi, author: b.author_last });
+    }
+
+    // Sort by score descending, preserving catalog order on ties
+    scored.sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
 
     // Filter for diversity - limit to 2 books per author in related section
+    const authorCounts = {};
     const diverseResults = [];
     for (const item of scored) {
       const author = item.author || 'unknown';
@@ -392,7 +443,13 @@ module.exports = function(eleventyConfig) {
   // --- Count books by author ---
   eleventyConfig.addFilter("countByAuthor", function(books, authorLast, currentId, authorFirst) {
     if (!books || !authorLast) return 0;
-    return books.filter(b => String(b.id) !== String(currentId) && sameAuthor(b, authorLast, authorFirst)).length;
+    const cid = String(currentId);
+    const matches = getAuthorMatches(books, authorLast, authorFirst);
+    let count = 0;
+    for (let i = 0; i < matches.length; i++) {
+      if (String(matches[i].id) !== cid) count++;
+    }
+    return count;
   });
 
   // --- Filter books by accession/catalog date ---
@@ -644,62 +701,6 @@ module.exports = function(eleventyConfig) {
       .map(para => `<p>${para}</p>`)
       .join('');
   });
-
-  // --- Image Processing Function ---
-  async function imageShortcode(src, alt, sizes = "100vw", className = "") {
-    let metadata = await Image(src, {
-      widths: [300, 600, 900, 1200],
-      formats: ["webp", "jpeg"],
-      outputDir: "./_site/assets/images/optimized/",
-      urlPath: "/assets/images/optimized/",
-      filenameFormat: function (id, src, width, format, options) {
-        const extension = path.extname(src);
-        const name = path.basename(src, extension);
-        return `${name}-${width}w.${format}`;
-      }
-    });
-
-    let imageAttributes = {
-      alt,
-      sizes,
-      loading: "lazy",
-      decoding: "async",
-      class: className
-    };
-
-    return Image.generateHTML(metadata, imageAttributes);
-  }
-
-  // --- Add Image Shortcode ---
-  eleventyConfig.addNunjucksAsyncShortcode("image", imageShortcode);
-  eleventyConfig.addLiquidShortcode("image", imageShortcode);
-
-  // --- Thumbnail Generator Function ---
-  async function thumbnailShortcode(src, alt, className = "thumbnail") {
-    let metadata = await Image(src, {
-      widths: [150, 300],
-      formats: ["webp", "jpeg"],
-      outputDir: "./_site/assets/images/thumbnails/",
-      urlPath: "/assets/images/thumbnails/",
-      filenameFormat: function (id, src, width, format, options) {
-        const extension = path.extname(src);
-        const name = path.basename(src, extension);
-        return `${name}-thumb-${width}w.${format}`;
-      }
-    });
-
-    let imageAttributes = {
-      alt,
-      loading: "lazy",
-      decoding: "async",
-      class: className
-    };
-
-    return Image.generateHTML(metadata, imageAttributes);
-  }
-
-  // --- Add Thumbnail Shortcode ---
-  eleventyConfig.addNunjucksAsyncShortcode("thumbnail", thumbnailShortcode);
 
   // --- Brand-guide plates ---
   // The identity guidelines live as design-canvas artboards in

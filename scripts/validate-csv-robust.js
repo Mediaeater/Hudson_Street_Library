@@ -187,6 +187,8 @@ async function validate() {
 
 validate().catch(error => {
   console.error('❌ Fatal error:', error.message);
-  console.error(error.stack);
+  if (process.env.DEBUG) {
+    console.error(error.stack);
+  }
   process.exit(1);
 });

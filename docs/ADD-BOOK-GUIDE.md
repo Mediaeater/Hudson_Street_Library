@@ -32,7 +32,7 @@ Press Enter twice, review details, type `y` to add.
 3. **Assigns next ID** - Gets sequential ID (e.g., 1577)
 4. **Adds accession date** - Today's date as YYYY-MM-DD
 5. **Generates cover filename** - Following strict naming convention
-6. **Updates CSV** - Adds to `books.csv` with backup
+6. **Updates CSV** - Adds to `src/_data/catalog/<wing>.csv` (`art.csv` by default) with backup
 
 ### Book Text Format
 
@@ -74,10 +74,10 @@ The script tells you:
 Place cover image at: src/assets/images/books/Ayoung_Kim_Synthetic_Storyteller_9783000841156.jpg
 ```
 
-**Add cover manually:**
+**Add cover via the single cover-attach path:**
 ```bash
-# Place your image file with exact name shown
-cp ~/Downloads/cover.jpg src/assets/images/books/Ayoung_Kim_Synthetic_Storyteller_9783000841156.jpg
+# Validates bytes, converts PNG/WebP to JPEG, names the file, and updates image_url
+npm run covers:attach -- <id> <file-or-url>
 ```
 
 ### Collection membership
@@ -274,10 +274,16 @@ node scripts/validate-csv-structure.js
 ```
 
 The validator checks:
-- All rows have exactly 36 columns
+- All rows have exactly 37 columns
 - No unescaped quotes
 - No embedded newlines
 - Proper CSV parsing
+
+For `research-asst` JSON records, also run the pre-ingest preflight and de-slop checks before `add-book-from-text.js --json`:
+```bash
+node scripts/validate-book-json.js book_data_{slug}.json
+node scripts/deslop-descriptions.js --json book_data_{slug}.json
+```
 
 ---
 

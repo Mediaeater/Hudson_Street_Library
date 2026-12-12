@@ -65,25 +65,29 @@ function validateURL(urlString) {
     // Rule 2 -- block private/loopback/link-local addresses
     // Checked before the whitelist so internal addresses are always denied
     // regardless of what appears in ALLOWED_HOSTS.
-    const host = parsed.hostname;
+    const rawHost = parsed.hostname.toLowerCase();
+    const host = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
     if (
         host === 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
         host === '0.0.0.0' ||
+        host === '::' ||
+        host === '::1' ||
+        host.startsWith('0.') ||
         host.startsWith('127.') ||
         host.startsWith('10.') ||
         host.startsWith('192.168.') ||
-        host.startsWith('172.16.') || host.startsWith('172.17.') ||
-        host.startsWith('172.18.') || host.startsWith('172.19.') ||
-        host.startsWith('172.20.') || host.startsWith('172.21.') ||
-        host.startsWith('172.22.') || host.startsWith('172.23.') ||
-        host.startsWith('172.24.') || host.startsWith('172.25.') ||
-        host.startsWith('172.26.') || host.startsWith('172.27.') ||
-        host.startsWith('172.28.') || host.startsWith('172.29.') ||
-        host.startsWith('172.30.') || host.startsWith('172.31.') ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+        /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
         host.startsWith('169.254.') ||
-        host === '[::1]' ||
-        host.startsWith('fd') ||
-        host.startsWith('fe80')
+        (host.includes(':') && (
+            host.startsWith('fc') ||
+            host.startsWith('fd') ||
+            /^fe[89ab]/.test(host) ||
+            host.startsWith('::ffff:')
+        ))
     ) {
         throw new Error('Internal network access denied');
     }
@@ -275,13 +279,18 @@ class APICache {
 }
 
 /**
- * Deep merge two objects
+ * Deep merge two objects (guards against prototype pollution)
  */
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function deepMerge(target, source) {
     const result = { ...target };
-    for (const key in source) {
+    if (!source || typeof source !== 'object') return result;
+    for (const key of Object.keys(source)) {
+        if (FORBIDDEN_KEYS.has(key)) continue;
         if (source[key] && typeof source[key] === 'object' && !Array.isArray(source[key])) {
-            result[key] = deepMerge(target[key] || {}, source[key]);
+            const base = result[key] && typeof result[key] === 'object' && !Array.isArray(result[key]) ? result[key] : {};
+            result[key] = deepMerge(base, source[key]);
         } else {
             result[key] = source[key];
         }
@@ -309,6 +318,9 @@ class BookAPIClient {
      * Make HTTP request with retry logic and rate limiting
      */
     async makeRequest(url, options = {}) {
+        // Validate URL against SSRF policy before any network I/O
+        url = validateURL(url);
+
         // Merge options with defaults, ensuring userAgent is properly set
         const config = {
             userAgent: this.config.request.userAgent,
@@ -712,11 +724,15 @@ class BookAPIClient {
             return result;
 
         } catch (error) {
-            console.log(`  LibraryThing cover API error: ${error.message}`);
+            const apiKey = process.env.LIBRARY_THING_API_KEY;
+            const safeMessage = apiKey && apiKey !== 'devkey'
+                ? String(error.message).split(apiKey).join('[REDACTED]')
+                : error.message;
+            console.log(`  LibraryThing cover API error: ${safeMessage}`);
             const result = {
                 found: false,
                 source: 'LibraryThing',
-                reason: error.message
+                reason: safeMessage
             };
             this.cache.set(cacheKey, result);
             return result;
@@ -727,6 +743,7 @@ class BookAPIClient {
      * Test if an image URL is accessible
      */
     async _testImageUrl(url) {
+        url = validateURL(url);
         return new Promise((resolve, reject) => {
             const requestOptions = {
                 method: 'HEAD',

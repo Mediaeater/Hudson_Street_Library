@@ -390,10 +390,12 @@ permalink: /static-demo/index.html
         /* Pagination */
         .pagination {
             display: flex;
+            flex-wrap: wrap;
             justify-content: center;
             align-items: center;
             gap: 0.5rem;
             margin: 3rem 0;
+            max-width: 100%;
         }
 
         .pagination-btn {
@@ -1143,7 +1145,7 @@ class BookSearch {
 
         return `
             <div class="book-card">
-                <div style="display: grid; grid-template-columns: 120px 1fr; gap: 1.5rem;">
+                <div style="display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 1.5rem;">
                     <div>
                         <a href="${this.escapeHtml(bookUrl)}">
                             <img src="${this.escapeHtml(imageUrl)}"
@@ -1153,7 +1155,7 @@ class BookSearch {
                                  loading="lazy">
                         </a>
                     </div>
-                    <div>
+                    <div style="min-width: 0; overflow-wrap: break-word;">
                         <h3 class="book-title">
                             <a href="${this.escapeHtml(bookUrl)}">
                                 ${this.escapeHtml(book.title)}

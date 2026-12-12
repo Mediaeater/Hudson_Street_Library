@@ -4,6 +4,7 @@
 //
 //   node scripts/deslop-descriptions.js 1503 1505     # named rows
 //   node scripts/deslop-descriptions.js --all         # every row with a description
+//   node scripts/deslop-descriptions.js --json book_data_slug.json  # pre-ingest JSON
 //   node scripts/deslop-descriptions.js --all -- --skip aphorism
 //
 // Each description is scanned as its OWN document. That matters: three of the
@@ -23,12 +24,15 @@ const SCANNER = path.join(os.homedir(), '.claude/skills/de-slop/scripts/scan.py'
 
 const argv = process.argv.slice(2);
 const sep = argv.indexOf('--');
-const ids = (sep === -1 ? argv : argv.slice(0, sep)).filter(a => a !== '--all');
-const all = argv.includes('--all');
+const mainArgs = sep === -1 ? argv : argv.slice(0, sep);
 const passthrough = sep === -1 ? [] : argv.slice(sep + 1);
+const jsonFlagIdx = mainArgs.indexOf('--json');
+const jsonPath = jsonFlagIdx !== -1 ? mainArgs[jsonFlagIdx + 1] : null;
+const all = mainArgs.includes('--all');
+const ids = mainArgs.filter((a, i) => a !== '--all' && a !== '--json' && (jsonFlagIdx === -1 || i !== jsonFlagIdx + 1));
 
-if ((!ids.length && !all) || argv.includes('-h') || argv.includes('--help')) {
-  console.error('usage: deslop-descriptions.js <id> [id ...] | --all  [-- <scan.py flags>]');
+if ((!ids.length && !all && !jsonPath) || mainArgs.includes('-h') || mainArgs.includes('--help')) {
+  console.error('usage: deslop-descriptions.js <id> [id ...] | --all | --json <book_data.json> [-- <scan.py flags>]');
   process.exit(2);
 }
 if (!fs.existsSync(SCANNER)) {
@@ -36,24 +40,45 @@ if (!fs.existsSync(SCANNER)) {
   process.exit(2);
 }
 
-const rows = loadCatalogSync().data;
-const has = r => (r.description || '').trim().length > 0;
-
 let wanted;
-if (all) {
-  wanted = rows.filter(has);
+if (jsonPath) {
+  const resolved = path.resolve(jsonPath);
+  if (!fs.existsSync(resolved)) {
+    console.error(`JSON file not found: ${jsonPath}`);
+    process.exit(2);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(resolved, 'utf8'));
+  } catch (err) {
+    console.error(`Invalid JSON in ${jsonPath}: ${err.message}`);
+    process.exit(2);
+  }
+  const text = (parsed.description && (parsed.description.extended || parsed.description.main)) || '';
+  if (!text.trim()) {
+    console.error(`note: no description.extended or description.main in ${jsonPath}`);
+    process.exit(0);
+  }
+  wanted = [{ id: path.basename(resolved, '.json'), description: text }];
 } else {
-  wanted = ids.map(id => {
-    const r = rows.find(x => x.id === String(id));
-    if (!r) {
-      console.error(`no row with id ${id}`);
-      process.exit(2);
-    }
-    return r;
-  });
-  const empty = wanted.filter(r => !has(r));
-  if (empty.length) console.error(`note: no description on id ${empty.map(r => r.id).join(', ')}`);
-  wanted = wanted.filter(has);
+  const rows = loadCatalogSync().data;
+  const has = r => (r.description || '').trim().length > 0;
+
+  if (all) {
+    wanted = rows.filter(has);
+  } else {
+    wanted = ids.map(id => {
+      const r = rows.find(x => x.id === String(id));
+      if (!r) {
+        console.error(`no row with id ${id}`);
+        process.exit(2);
+      }
+      return r;
+    });
+    const empty = wanted.filter(r => !has(r));
+    if (empty.length) console.error(`note: no description on id ${empty.map(r => r.id).join(', ')}`);
+    wanted = wanted.filter(has);
+  }
 }
 
 if (!wanted.length) {

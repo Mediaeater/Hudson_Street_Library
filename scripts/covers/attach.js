@@ -103,22 +103,105 @@ async function toJpeg(buf, kind) {
     }
 }
 
+/**
+ * Reject non-http(s) URLs and private/loopback/link-local/metadata addresses
+ * before any outbound fetch or redirect hop (OWASP A10:2021 SSRF).
+ * @param {string} urlString
+ * @returns {string}
+ */
+function validateFetchUrl(urlString) {
+    let parsed;
+    try {
+        parsed = new URL(urlString);
+    } catch (_) {
+        throw new AttachError(`Malformed URL: ${urlString}`);
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new AttachError(`Refusing non-HTTP(S) URL: ${urlString}`);
+    }
+    const rawHost = parsed.hostname.toLowerCase();
+    const host = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
+    if (
+        host === 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        host === '0.0.0.0' ||
+        host === '::' ||
+        host === '::1' ||
+        host.startsWith('0.') ||
+        host.startsWith('127.') ||
+        host.startsWith('10.') ||
+        host.startsWith('192.168.') ||
+        host.startsWith('169.254.') ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+        /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+        (host.includes(':') && (
+            host.startsWith('fc') ||
+            host.startsWith('fd') ||
+            /^fe[89ab]/.test(host) ||
+            host.startsWith('::ffff:')
+        ))
+    ) {
+        throw new AttachError(`Refusing internal/private network URL: ${urlString}`);
+    }
+    return parsed.href;
+}
+
+const MAX_REDIRECTS = 5;
+
 async function readSource(source) {
     if (/^https?:\/\//i.test(source)) {
+        let currentUrl = validateFetchUrl(source);
         let response;
-        try {
-            response = await fetch(source, {
-                headers: { 'User-Agent': USER_AGENT, Accept: 'image/jpeg,image/png,image/webp,image/*;q=0.8' },
-                redirect: 'follow',
-                signal: AbortSignal.timeout(30000),
-            });
-        } catch (error) {
-            throw new AttachError(`Could not fetch ${source}: ${error.cause ? error.cause.message : error.message}`);
+        for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            try {
+                response = await fetch(currentUrl, {
+                    headers: { 'User-Agent': USER_AGENT, Accept: 'image/jpeg,image/png,image/webp,image/*;q=0.8' },
+                    redirect: 'manual',
+                    signal: AbortSignal.timeout(30000),
+                });
+            } catch (error) {
+                throw new AttachError(`Could not fetch ${currentUrl}: ${error.cause ? error.cause.message : error.message}`);
+            }
+            if (response.status >= 300 && response.status < 400) {
+                const location = response.headers.get('location');
+                await response.body?.cancel?.();
+                if (!location) throw new AttachError(`Redirect with no Location header from ${currentUrl}`);
+                if (hop === MAX_REDIRECTS) throw new AttachError(`Too many redirects fetching ${source}`);
+                let nextUrl;
+                try {
+                    nextUrl = new URL(location, currentUrl).href;
+                } catch (_) {
+                    throw new AttachError(`Malformed redirect Location header from ${currentUrl}`);
+                }
+                currentUrl = validateFetchUrl(nextUrl);
+                continue;
+            }
+            break;
         }
-        if (!response.ok) throw new AttachError(`Could not fetch ${source}: HTTP ${response.status}`);
+        if (!response.ok) throw new AttachError(`Could not fetch ${currentUrl}: HTTP ${response.status}`);
         const length = Number(response.headers.get('content-length') || 0);
-        if (length > MAX_BYTES) throw new AttachError(`Refusing ${source}: ${length} bytes is too large for a cover`);
-        return Buffer.from(await response.arrayBuffer());
+        if (length > MAX_BYTES) throw new AttachError(`Refusing ${currentUrl}: ${length} bytes is too large for a cover`);
+        if (response.body && typeof response.body.getReader === 'function') {
+            const reader = response.body.getReader();
+            const chunks = [];
+            let total = 0;
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                total += value.byteLength;
+                if (total > MAX_BYTES) {
+                    await reader.cancel();
+                    throw new AttachError(`Refusing ${currentUrl}: response exceeded ${MAX_BYTES} bytes`);
+                }
+                chunks.push(Buffer.from(value));
+            }
+            return Buffer.concat(chunks, total);
+        }
+        const buf = Buffer.from(await response.arrayBuffer());
+        if (buf.length > MAX_BYTES) throw new AttachError(`Refusing ${currentUrl}: ${buf.length} bytes is too large for a cover`);
+        return buf;
     }
     const file = path.resolve(source);
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new AttachError(`No such file: ${source}`);
@@ -175,7 +258,11 @@ async function attachCover(id, source, options = {}) {
 
     const filename = conventionalCoverFilename(row);
     const imageUrl = `${BOOKS_DIR_URL}/${filename}`;
-    const target = path.join(srcDir, imageUrl);
+    const booksDir = path.resolve(srcDir, 'assets', 'images', 'books');
+    const target = path.resolve(srcDir, imageUrl.replace(/^\/+/, ''));
+    if (!target.startsWith(booksDir + path.sep)) {
+        throw new AttachError(`Refusing cover target outside books directory: ${filename}`);
+    }
 
     const current = isSet(row.image_url) && !isPlaceholder(row.image_url) ? row.image_url : '';
     const legacy = !current && coverFileExists(derivedCoverPath(row), srcDir) ? derivedCoverPath(row) : '';
@@ -279,7 +366,11 @@ function main(argv) {
             return 0;
         })
         .catch(error => {
-            if (!(error instanceof AttachError) && error.name !== 'CatalogError') throw error;
+            if (!(error instanceof AttachError) && error.name !== 'CatalogError') {
+                console.error(`Not attached. Unexpected error: ${error.message}`);
+                if (process.env.DEBUG) console.error(error.stack);
+                return 1;
+            }
             console.error(`Not attached. ${error.message}`);
             return 1;
         });
@@ -287,4 +378,4 @@ function main(argv) {
 
 if (require.main === module) main(process.argv).then(code => process.exit(code));
 
-module.exports = { attachCover, prepareImage, sniff, jpegSize, AttachError };
+module.exports = { attachCover, prepareImage, sniff, jpegSize, validateFetchUrl, AttachError };

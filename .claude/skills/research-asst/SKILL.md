@@ -178,7 +178,7 @@ Generate three outputs:
 2. `research_log_{slug}.txt` - One URL per line, format: `[SOURCE] URL` (e.g., `[LOC] https://lx2.loc.gov/...`), in the current directory
 3. Cover image — download to `src/assets/images/books/` named `{last}_{first}_{title_snake}_{isbn13}.jpg`; set `cover_image.local_path` in JSON accordingly
 
-**Slug format**: `{artist_last}_{title-kebab}_{next_id}`. `next_id` is only a placeholder — **add-book assigns the real sequential ID at ingest**; don't rely on it and never pre-write an `id` into the JSON. A rough guess (`books.csv` highest id + 1) is fine.
+**Slug format**: `{artist_last}_{title-kebab}_{next_id}`. `next_id` is only a placeholder — **add-book assigns the real sequential ID at ingest**; don't rely on it and never pre-write an `id` into the JSON. A rough guess (`src/_data/catalog/<wing>.csv` highest id + 1) is fine.
 
 **JSON Schema** (use `null` for unavailable fields):
 
@@ -212,8 +212,11 @@ scanner and fix what fires *before* writing the JSON, while the sources are stil
 of you. Rewriting it later means re-researching the facts the tic was dressing up.
 
 ```bash
-python3 ~/.claude/skills/de-slop/scripts/scan.py book_data_{slug}.json   # or paste the description into a file
+node scripts/deslop-descriptions.js --json book_data_{slug}.json
+node scripts/validate-book-json.js book_data_{slug}.json
 ```
+
+Using `--json` scans only `description.extended` (falling back to `main`) so JSON keys and URLs never trigger false hits, and `validate-book-json.js` confirms schema, cover path (`/assets/images/books/...`), explicit author sort keys, and policy rules before handing off to `add-book`.
 
 Fix by saying the plain thing, not by rewording around the regex. The tics that actually
 recur in catalogue copy are the **dash-appositive tail** ("…Steidl, 2019 — the artist's

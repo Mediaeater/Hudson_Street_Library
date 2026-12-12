@@ -73,8 +73,14 @@ happens here, once.
 
 ### 3. Check the JSON before ingest
 
-Read `book_data_{slug}.json`. The ingest copies these fields as written, so a fault here
-becomes a fault in the row.
+Run the automated preflight validator and pre-ingest de-slop check first, then read `book_data_{slug}.json` to verify curatorial quality:
+
+```bash
+node scripts/validate-book-json.js book_data_{slug}.json
+node scripts/deslop-descriptions.js --json book_data_{slug}.json
+```
+
+`validate-book-json.js` enforces the contract below automatically (and `add-book-from-text.js --json` also runs it before mutating any CSV). Fix any errors or prose tics now while the record is still cheap to edit.
 
 | Field | Must be | If wrong |
 |-------|---------|----------|

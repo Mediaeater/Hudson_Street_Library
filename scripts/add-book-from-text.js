@@ -28,7 +28,7 @@ const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 const https = require('https');
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
 const { BookMetadataAggregator } = require('./utils/book-metadata-aggregator');
 const CSVHandler = require('./utils/csv-handler');
 const {
@@ -608,7 +608,7 @@ async function processBook(text) {
         try {
           const validateScript = path.join(__dirname, 'validate-csv-robust.js');
           if (fs.existsSync(validateScript)) {
-            execSync(`node "${validateScript}"`, {
+            execFileSync(process.execPath, [validateScript], {
               stdio: 'inherit',
               cwd: path.join(__dirname, '..')
             });
@@ -654,6 +654,21 @@ async function processBookFromJSON(jsonPath) {
 
     const jsonContent = fs.readFileSync(jsonPath, 'utf8');
     const researchData = JSON.parse(jsonContent);
+
+    // Preflight gate: catch schema, cover-path, author-sort, and policy errors
+    // before touching any catalogue CSV or downloading covers.
+    const { validateBookJson } = require('./validate-book-json');
+    const preflight = validateBookJson(researchData);
+    for (const w of preflight.warnings) {
+      console.log(`⚠️  Preflight warning: ${w}`);
+    }
+    if (!preflight.valid) {
+      console.error('❌ Book JSON preflight validation failed (no CSV modified):');
+      for (const e of preflight.errors) {
+        console.error(`   - ${e}`);
+      }
+      process.exit(1);
+    }
 
     console.log('Research Data:', researchData.title);
     console.log(`Sources: ${researchData.research_log.sources_checked.join(', ')}`);
@@ -831,7 +846,7 @@ async function processBookFromJSON(jsonPath) {
       try {
         const validateScript = path.join(__dirname, 'validate-csv-robust.js');
         if (fs.existsSync(validateScript)) {
-          execSync(`node "${validateScript}"`, {
+          execFileSync(process.execPath, [validateScript], {
             stdio: 'inherit',
             cwd: path.join(__dirname, '..')
           });
@@ -871,7 +886,9 @@ async function processBookFromJSON(jsonPath) {
     }
   } catch (error) {
     console.error('Error:', error.message);
-    console.error(error.stack);
+    if (process.env.DEBUG) {
+      console.error(error.stack);
+    }
     process.exit(1);
   }
 }

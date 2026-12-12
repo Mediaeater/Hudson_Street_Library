@@ -473,15 +473,53 @@
         }
     </style>
     <script>
-        // Auto-linkify URLs in notes section
+        // Auto-linkify URLs in notes section safely via DOM nodes
         document.addEventListener('DOMContentLoaded', function() {
             const notesSection = document.querySelector('.notes-content');
-            if (notesSection) {
-                const urlRegex = /(https?:\/\/[^\s]+)/g;
-                notesSection.innerHTML = notesSection.innerHTML.replace(urlRegex, function(url) {
-                    return '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + url + '</a>';
-                });
+            if (!notesSection) return;
+            const urlRegex = /(https?:\/\/[^\s"'<>]+)/g;
+            const walker = document.createTreeWalker(notesSection, NodeFilter.SHOW_TEXT);
+            const textNodes = [];
+            while (walker.nextNode()) {
+                if (walker.currentNode.parentElement && walker.currentNode.parentElement.closest('a')) {
+                    continue;
+                }
+                if (urlRegex.test(walker.currentNode.nodeValue)) {
+                    textNodes.push(walker.currentNode);
+                }
+                urlRegex.lastIndex = 0;
             }
+            textNodes.forEach(function(node) {
+                const text = node.nodeValue;
+                const frag = document.createDocumentFragment();
+                let lastIndex = 0;
+                text.replace(urlRegex, function(match, _p1, offset) {
+                    if (offset > lastIndex) {
+                        frag.appendChild(document.createTextNode(text.slice(lastIndex, offset)));
+                    }
+                    try {
+                        const parsed = new URL(match);
+                        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+                            const a = document.createElement('a');
+                            a.href = parsed.href;
+                            a.target = '_blank';
+                            a.rel = 'noopener noreferrer';
+                            a.textContent = match;
+                            frag.appendChild(a);
+                        } else {
+                            frag.appendChild(document.createTextNode(match));
+                        }
+                    } catch (_) {
+                        frag.appendChild(document.createTextNode(match));
+                    }
+                    lastIndex = offset + match.length;
+                    return match;
+                });
+                if (lastIndex < text.length) {
+                    frag.appendChild(document.createTextNode(text.slice(lastIndex)));
+                }
+                node.parentNode.replaceChild(frag, node);
+            });
         });
     </script>
     {% include "components/schema-organization.njk" %}

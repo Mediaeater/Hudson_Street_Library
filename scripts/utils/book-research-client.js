@@ -13,6 +13,60 @@
 const axios = require('axios');
 const NodeCache = require('node-cache');
 const { XMLParser } = require('fast-xml-parser');
+const fs = require('fs');
+const path = require('path');
+
+/**
+ * Validate outbound research URLs against SSRF (HTTPS only, no private/loopback/metadata IPs).
+ * @param {string} urlString
+ * @returns {string}
+ */
+function validateResearchURL(urlString) {
+  let parsed;
+  try {
+    parsed = new URL(urlString);
+  } catch (_) {
+    throw new Error(`Malformed URL: ${urlString}`);
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Only HTTPS URLs are allowed');
+  }
+  const rawHost = parsed.hostname.toLowerCase();
+  const host = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === '0.0.0.0' ||
+    host === '::' ||
+    host === '::1' ||
+    host.startsWith('0.') ||
+    host.startsWith('127.') ||
+    host.startsWith('10.') ||
+    host.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+    host.startsWith('169.254.') ||
+    (host.includes(':') && (
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      /^fe[89ab]/.test(host) ||
+      host.startsWith('::ffff:')
+    ))
+  ) {
+    throw new Error('Internal network access denied');
+  }
+  return parsed.href;
+}
+
+function sanitizeISBN(isbn) {
+  return String(isbn || '').replace(/[^0-9Xx]/g, '');
+}
+
+function escapeCQL(value) {
+  return String(value || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
 
 // Rate limiting: simple queue with delay
 class RequestQueue {
@@ -73,6 +127,16 @@ class BookResearchClient {
     // HTTP client configuration
     this.client = axios.create({
       timeout: options.timeout || 15000,
+      maxContentLength: options.maxContentLength || 10 * 1024 * 1024,
+      maxBodyLength: options.maxBodyLength || 10 * 1024 * 1024,
+      maxRedirects: 5,
+      beforeRedirect: (options) => {
+        const proto = options.protocol || 'https:';
+        const hostname = options.hostname || options.host || '';
+        const port = options.port ? `:${options.port}` : '';
+        const pathPart = options.path || '/';
+        validateResearchURL(`${proto}//${hostname}${port}${pathPart}`);
+      },
       headers: {
         'User-Agent': options.userAgent ||
           'HudsonStreetLibraryBot/1.0 (+https://hudsonstreetlibrary.com; research@example.com)'
@@ -90,6 +154,7 @@ class BookResearchClient {
    * Make HTTP request with retry logic and rate limiting
    */
   async fetch(url, options = {}) {
+    url = validateResearchURL(url);
     const cacheKey = `fetch:${url}`;
 
     // Check cache first
@@ -190,9 +255,9 @@ class BookResearchClient {
    * Search LOC by title and author
    */
   async searchLOCByTitle(title, author = '') {
-    let query = `(dc.title="${title}")`;
+    let query = `(dc.title="${escapeCQL(title)}")`;
     if (author) {
-      query = `${query} AND (dc.creator="${author}")`;
+      query = `${query} AND (dc.creator="${escapeCQL(author)}")`;
     }
     return this.searchLOC(query);
   }
@@ -225,7 +290,8 @@ class BookResearchClient {
    * Search Google Books API
    */
   async searchGoogleBooks(isbn) {
-    const apiUrl = `https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}`;
+    const cleanISBN = sanitizeISBN(isbn);
+    const apiUrl = `https://www.googleapis.com/books/v1/volumes?q=isbn:${encodeURIComponent(cleanISBN)}`;
 
     try {
       const data = await this.fetch(apiUrl);
@@ -263,11 +329,12 @@ class BookResearchClient {
    * Search Open Library API
    */
   async searchOpenLibrary(isbn) {
-    const apiUrl = `https://openlibrary.org/api/books?bibkeys=ISBN:${isbn}&format=json&jscmd=data`;
+    const cleanISBN = sanitizeISBN(isbn);
+    const apiUrl = `https://openlibrary.org/api/books?bibkeys=ISBN:${encodeURIComponent(cleanISBN)}&format=json&jscmd=data`;
 
     try {
       const data = await this.fetch(apiUrl);
-      const bookKey = `ISBN:${isbn}`;
+      const bookKey = `ISBN:${cleanISBN}`;
 
       if (!data[bookKey]) {
         return { found: false, source: 'open_library' };
@@ -338,7 +405,8 @@ class BookResearchClient {
    * Search DAP / Distributed Art Publishers
    */
   async searchDAP(isbn) {
-    const searchUrl = `https://www.artbook.com/${isbn}.html`;
+    const cleanISBN = sanitizeISBN(isbn);
+    const searchUrl = `https://www.artbook.com/${encodeURIComponent(cleanISBN)}.html`;
     return this.searchDistributor('DAP / artbook.com', searchUrl);
   }
 
@@ -355,7 +423,8 @@ class BookResearchClient {
    * Search IDEA Books
    */
   async searchIdeaBooks(isbn) {
-    const searchUrl = `https://www.ideabooks.nl/search?q=${isbn}`;
+    const cleanISBN = sanitizeISBN(isbn);
+    const searchUrl = `https://www.ideabooks.nl/search?q=${encodeURIComponent(cleanISBN)}`;
     return this.searchDistributor('IDEA Books', searchUrl);
   }
 
@@ -397,27 +466,34 @@ class BookResearchClient {
   /**
    * Download image from URL
    */
-  async downloadImage(imageUrl, outputPath) {
+  async downloadImage(imageUrl, outputPath, options = {}) {
     try {
-      console.log(`  [downloading] ${imageUrl}`);
+      const validatedUrl = validateResearchURL(imageUrl);
+      if (typeof outputPath !== 'string' || !outputPath || outputPath.includes('\0')) {
+        throw new Error('Invalid output path');
+      }
+      const allowedRoot = path.resolve(options.allowedDir || process.cwd());
+      const resolvedOutput = path.resolve(allowedRoot, outputPath);
+      if (resolvedOutput !== allowedRoot && !resolvedOutput.startsWith(allowedRoot + path.sep)) {
+        throw new Error('Path traversal detected in outputPath');
+      }
 
-      const response = await this.client.get(imageUrl, {
+      console.log(`  [downloading] ${validatedUrl}`);
+
+      const response = await this.client.get(validatedUrl, {
         responseType: 'arraybuffer'
       });
 
-      const fs = require('fs');
-      const path = require('path');
-
       // Ensure directory exists
-      const dir = path.dirname(outputPath);
+      const dir = path.dirname(resolvedOutput);
       if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
       }
 
-      fs.writeFileSync(outputPath, response.data);
-      console.log(`  ✓ Image saved to ${outputPath}`);
+      fs.writeFileSync(resolvedOutput, response.data);
+      console.log(`  ✓ Image saved to ${resolvedOutput}`);
 
-      return { success: true, path: outputPath };
+      return { success: true, path: resolvedOutput };
     } catch (error) {
       console.log(`  ⚠️  Image download failed: ${error.message}`);
       return { success: false, error: error.message };
@@ -496,4 +572,4 @@ class BookResearchClient {
   }
 }
 
-module.exports = { BookResearchClient };
+module.exports = { BookResearchClient, validateResearchURL, sanitizeISBN, escapeCQL };
