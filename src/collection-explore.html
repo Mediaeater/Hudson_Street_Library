@@ -11,15 +11,14 @@ permalink: /collection-explore.html
 <link rel="icon" type="image/svg+xml" href="/assets/images/favicon.svg">
 <link rel="stylesheet" href="/assets/css/tailwind.css">
 <link rel="stylesheet" href="/assets/css/design-system.css">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <style>
     /*
-      Written in the site's own language, the same idiom as src/wings.njk; read
-      the DESIGN note there before changing anything here. design-system.css
-      loads after Tailwind and its reset and `p` rule (65ch cap, auto margins)
-      beat utilities, so spacing and type are declared in this block.
+      Written strictly in the site's letterpress-editorial language (see
+      .claude/rules/design-language.md and src/wings.njk): square corners,
+      no fills/cards/buttons, hairline rules, Literata for titles/prose,
+      Archivo Narrow uppercase tracked in slate for labels and counts.
     */
     :root {
         --color-ink: #13161B;
@@ -49,10 +48,11 @@ permalink: /collection-explore.html
         color: var(--color-ink);
     }
 
+    /* Masthead */
     .explore-masthead {
         text-align: center;
         max-width: 70ch;
-        margin: 0 auto 5rem;
+        margin: 0 auto 3.5rem;
     }
 
     .explore-eyebrow {
@@ -65,7 +65,6 @@ permalink: /collection-explore.html
         margin-bottom: 1.25rem;
     }
 
-    /* Tailwind's base layer colours headings; every heading here says ink. */
     .explore-title {
         font-family: 'Literata', Georgia, serif;
         font-size: clamp(2.5rem, 6vw, 4rem);
@@ -93,7 +92,6 @@ permalink: /collection-explore.html
         margin-top: 1.75rem;
     }
 
-    /* Text links, not buttons: a hairline underline that darkens on hover. */
     .explore-links {
         display: flex;
         flex-wrap: wrap;
@@ -112,33 +110,237 @@ permalink: /collection-explore.html
         text-decoration: none;
         border-bottom: 1px solid var(--color-border);
         padding-bottom: 2px;
-        transition: border-color 0.3s ease;
+        transition: border-color 0.25s ease;
     }
 
     .explore-links a:hover { border-bottom-color: var(--color-slate); }
 
-    /* Sections. A rule under the heading, not a box around the content. */
-    .explore-section { margin-bottom: 4.5rem; }
+    /* Jump navigation bar — hairline top/bottom, pure text links */
+    .explore-jump {
+        border-top: 1px solid var(--color-border);
+        border-bottom: 1px solid var(--color-border);
+        padding: 1rem 0;
+        margin-bottom: 4.5rem;
+    }
+
+    .explore-jump-list {
+        list-style: none;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0.75rem 1.75rem;
+        margin: 0;
+        padding: 0;
+    }
+
+    .explore-jump-list a {
+        font-family: 'Archivo Narrow', sans-serif;
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--color-slate);
+        text-decoration: none;
+        transition: color 0.2s ease;
+    }
+
+    .explore-jump-list a:hover,
+    .explore-jump-list a:focus-visible {
+        color: var(--color-ink);
+    }
+
+    /* Section headings — small slate uppercase over a hairline rule */
+    .explore-section {
+        margin-bottom: 5rem;
+        scroll-margin-top: 5.5rem;
+    }
+
     .explore-section:last-child { margin-bottom: 0; }
 
-    .explore-section > h2 {
+    .explore-section-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 1rem;
+        padding-bottom: 0.75rem;
+        margin-bottom: 2rem;
+        border-bottom: 1px solid var(--color-border);
+    }
+
+    .explore-section-head h2 {
         font-family: 'Archivo Narrow', sans-serif;
         font-size: 0.75rem;
         font-weight: 700;
         letter-spacing: 0.2em;
         text-transform: uppercase;
         color: var(--color-slate);
-        padding-bottom: 0.75rem;
-        margin-bottom: 2rem;
+    }
+
+    .explore-section-meta {
+        font-family: 'Archivo Narrow', sans-serif;
+        font-size: 0.6875rem;
+        font-weight: 700;
+        letter-spacing: 0.15em;
+        text-transform: uppercase;
+        color: var(--color-slate);
+    }
+
+    /* Curated shelves — hairline rows with multi-cover shelf strip */
+    .curated-list {
+        display: block;
+    }
+
+    .curated-row {
+        display: grid;
+        grid-template-columns: 236px minmax(0, 1fr);
+        gap: 2.25rem;
+        align-items: start;
+        padding: 2rem 0;
+        border-bottom: 1px solid var(--color-border);
+        text-decoration: none;
+        color: var(--color-ink);
+    }
+
+    .curated-row:first-child { padding-top: 0.25rem; }
+
+    /* Multi-cover shelf strip: up to 4 book covers side by side */
+    .shelf-strip {
+        display: grid;
+        grid-template-columns: repeat(4, 54px);
+        gap: 6px;
+        align-items: end;
+    }
+
+    .shelf-cover {
+        width: 54px;
+        aspect-ratio: 3 / 4;
+        overflow: hidden;
+        border: 1px solid var(--color-border);
+        background: #ffffff;
+        box-shadow: 0 2px 8px rgba(19, 22, 27, 0.08);
+    }
+
+    .shelf-cover.is-empty {
+        background: transparent;
+        box-shadow: none;
+        border-style: dashed;
+    }
+
+    .shelf-cover img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+    }
+
+    .curated-body {
+        min-width: 0;
+    }
+
+    .curated-kicker {
+        font-family: 'Archivo Narrow', sans-serif;
+        font-size: 0.6875rem;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--color-slate);
+        margin-bottom: 0.4rem;
+    }
+
+    .curated-row h3 {
+        font-family: 'Literata', Georgia, serif;
+        font-size: 1.375rem;
+        font-weight: 700;
+        line-height: 1.25;
+        color: var(--color-ink);
+        margin-bottom: 0.5rem;
+        transition: color 0.2s ease;
+    }
+
+    .curated-row:hover h3 { color: var(--color-slate); }
+
+    .curated-row p {
+        font-size: 0.9375rem;
+        line-height: 1.65;
+        font-weight: 300;
+        color: var(--color-ink);
+        max-width: 68ch;
+        margin-left: 0;
+        margin-right: 0;
+    }
+
+    .curated-latest {
+        margin-top: 0.85rem;
+        font-size: 0.875rem;
+        line-height: 1.45;
+        color: var(--color-slate);
+    }
+
+    .curated-latest-label {
+        font-family: 'Archivo Narrow', sans-serif;
+        font-size: 0.6875rem;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--color-slate);
+        margin-right: 0.5rem;
+    }
+
+    .curated-latest-title {
+        font-style: italic;
+        color: var(--color-ink);
+    }
+
+    /* Browse by Facet — compact 2-column ledger */
+    .facet-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 3.5rem 4rem;
+        align-items: start;
+    }
+
+    .facet-block {
+        scroll-margin-top: 5.5rem;
+        min-width: 0;
+    }
+
+    .facet-block.is-wide {
+        grid-column: 1 / -1;
+    }
+
+    .facet-block-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 1rem;
+        padding-bottom: 0.65rem;
+        margin-bottom: 1.35rem;
         border-bottom: 1px solid var(--color-border);
     }
 
-    /* A facet: a list of names with counts, set as text. */
+    .facet-block-head h3 {
+        font-family: 'Archivo Narrow', sans-serif;
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        color: var(--color-slate);
+    }
+
+    .facet-block-count {
+        font-family: 'Archivo Narrow', sans-serif;
+        font-size: 0.6875rem;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--color-slate);
+    }
+
     .explore-terms {
         list-style: none;
         display: flex;
         flex-wrap: wrap;
-        gap: 0.75rem 2.5rem;
+        gap: 0.65rem 2rem;
         margin: 0;
         padding: 0;
     }
@@ -146,8 +348,9 @@ permalink: /collection-explore.html
     .explore-terms a {
         text-decoration: none;
         color: var(--color-ink);
-        font-size: 1.0625rem;
-        transition: color 0.3s ease;
+        font-size: 1rem;
+        line-height: 1.45;
+        transition: color 0.2s ease;
     }
 
     .explore-terms a:hover { color: var(--color-slate); }
@@ -158,79 +361,31 @@ permalink: /collection-explore.html
         font-weight: 700;
         letter-spacing: 0.12em;
         color: var(--color-slate);
-        margin-left: 0.4rem;
+        margin-left: 0.35rem;
     }
 
-    /* Curated: hairline-separated rows, not cards. */
-    .explore-curated-item {
-        display: flex;
-        gap: 1.5rem;
-        align-items: flex-start;
-        padding: 1.5rem 0;
-        border-bottom: 1px solid var(--color-border);
-        text-decoration: none;
-        color: var(--color-ink);
-    }
+    @media (max-width: 860px) {
+        .curated-row {
+            grid-template-columns: 1fr;
+            gap: 1.25rem;
+        }
 
-    .explore-curated-item:first-child { padding-top: 0; }
-
-    .explore-curated-thumb {
-        width: 72px;
-        flex-shrink: 0;
-        aspect-ratio: 3 / 4;
-        overflow: hidden;
-        box-shadow: 0 2px 10px rgba(19, 22, 27, 0.12);
-    }
-
-    /* No image: a hairline outline, as the 'No cover' tile on a collection page. */
-    .explore-curated-thumb.is-empty {
-        box-shadow: none;
-        border: 1px solid var(--color-border);
-    }
-
-    .explore-curated-thumb img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        display: block;
-    }
-
-    .explore-curated-item h3 {
-        font-family: 'Literata', Georgia, serif;
-        font-size: 1.25rem;
-        font-weight: 700;
-        line-height: 1.3;
-        color: var(--color-ink);
-        margin-bottom: 0.5rem;
-        transition: color 0.3s ease;
-    }
-
-    .explore-curated-item:hover h3 { color: var(--color-slate); }
-
-    .explore-curated-item p {
-        font-size: 0.9375rem;
-        line-height: 1.6;
-        font-weight: 300;
-        /* design-system.css caps every p at 65ch and centers it. */
-        max-width: none;
-        margin-left: 0;
-        margin-right: 0;
-    }
-
-    .explore-curated-count {
-        display: block;
-        margin-top: 0.75rem;
-        font-family: 'Archivo Narrow', sans-serif;
-        font-size: 0.6875rem;
-        font-weight: 700;
-        letter-spacing: 0.15em;
-        text-transform: uppercase;
-        color: var(--color-slate);
+        .facet-grid {
+            grid-template-columns: 1fr;
+            gap: 3rem;
+        }
     }
 
     @media (max-width: 768px) {
-        .explore-page { padding: 3rem 1.5rem 4rem; }
-        .explore-masthead { margin-bottom: 3.5rem; }
+        .explore-page { padding: 3rem 1.25rem 4rem; }
+        .explore-masthead { margin-bottom: 2.5rem; }
+        .explore-jump { margin-bottom: 3rem; }
+        .shelf-strip {
+            grid-template-columns: repeat(4, minmax(0, 54px));
+        }
+        .shelf-cover {
+            width: 100%;
+        }
     }
 </style>
 </head>
@@ -239,12 +394,6 @@ permalink: /collection-explore.html
 {% set currentPage = 'collections' %}
 {% include "components/site-header.njk" %}
 
-{#
-  One section per facet from the index's listings for the art wing, then the
-  curated collections. A term a curated config owns (Queer Culture under
-  Themes) is listed in its facet and again in the curated section; both link to
-  the one page. Other wings list their own collections on their landing pages.
-#}
 <main>
     <div class="explore-page">
 
@@ -252,50 +401,96 @@ permalink: /collection-explore.html
             <div class="explore-eyebrow">Hudson Street Library</div>
             <h1 class="explore-title">Collections</h1>
             <p class="explore-intro">
-                Every collection in the art and photography wing, listed by theme, medium, genre,
-                format, place, era, person, series and decade of publication. The collections
-                put together by hand come last.
+                Curated shelves assembled by hand come first, each previewed by its most recent additions.
+                Below them is the full index of the art and photography wing by theme, medium, genre,
+                format, place, era, person, series, and decade.
             </p>
             <div class="explore-count">{{ exploreListings.pageCount | commafy }} collections</div>
             <div class="explore-links">
-                <a href="/tags/">All tags A-Z</a>
+                <a href="/tags/">All tags A–Z</a>
                 <a href="/collections/recently_added.html">Recently added</a>
             </div>
         </div>
 
-        {% for group in exploreListings.groups %}
-        <section class="explore-section">
-            <h2>{{ group.label }}</h2>
-            {% if group.facet == 'curated' %}
-            <div class="explore-curated">
-                {% for c in group.items %}
-                    <a href="{{ c.url }}" class="explore-curated-item">
-                        {# The column is always there so the titles line up. #}
-                        <div class="explore-curated-thumb{% if not c.image %} is-empty{% endif %}">
-                            {% if c.image %}<img src="{{ c.image }}" alt="" loading="lazy">{% endif %}
-                        </div>
-                        <div>
-                            <h3>{{ c.name }}</h3>
-                            {% if c.description %}<p>{{ c.description }}</p>{% endif %}
-                            {# The two hand-built pages carry no count. #}
-                            {% if c.count is defined %}
-                                <span class="explore-curated-count">{{ c.count | commafy }} {% if c.count == 1 %}book{% else %}books{% endif %}</span>
-                            {% endif %}
-                        </div>
-                    </a>
-                {% endfor %}
-            </div>
-            {% else %}
-            <ul class="explore-terms">
-                {% for c in group.items %}
-                    <li>
-                        <a href="{{ c.url }}">{{ c.name }}<span class="count">{{ c.count | commafy }}</span></a>
-                    </li>
+        <nav class="explore-jump" aria-label="Jump to collection sections">
+            <ul class="explore-jump-list">
+                <li><a href="#curated">Curated shelves</a></li>
+                {% for group in exploreListings.facetGroups %}
+                <li><a href="#facet-{{ group.facet }}">{{ group.label }}</a></li>
                 {% endfor %}
             </ul>
-            {% endif %}
+        </nav>
+
+        <!-- 1. Curated Shelves -->
+        <section id="curated" class="explore-section" aria-labelledby="curated-heading">
+            <div class="explore-section-head">
+                <h2 id="curated-heading">Curated shelves</h2>
+                <span class="explore-section-meta">{{ exploreListings.curated.length }} shelves</span>
+            </div>
+
+            <div class="curated-list">
+                {% for c in exploreListings.curated %}
+                <a href="{{ c.url }}" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        {% if c.covers and c.covers.length > 0 %}
+                            {% for cover in c.covers %}
+                            <div class="shelf-cover">
+                                <img src="{{ cover.src }}" alt="" loading="lazy">
+                            </div>
+                            {% endfor %}
+                        {% else %}
+                            <div class="shelf-cover is-empty"></div>
+                        {% endif %}
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            {% if c.count is defined %}
+                                {{ c.count | commafy }} {% if c.count == 1 %}book{% else %}books{% endif %}
+                            {% else %}
+                                Curated archive
+                            {% endif %}
+                            {% if c.featured %} · Featured shelf{% endif %}
+                        </div>
+                        <h3>{{ c.name }}</h3>
+                        {% if c.description %}<p>{{ c.description }}</p>{% endif %}
+                        {% if c.latestBook and c.latestBook.title %}
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">{{ c.latestBook.title }}</span>{% if c.latestBook.author %} — {{ c.latestBook.author }}{% endif %}
+                        </div>
+                        {% endif %}
+                    </div>
+                </a>
+                {% endfor %}
+            </div>
         </section>
-        {% endfor %}
+
+        <!-- 2. Browse by Facet (compact 2-column ledger) -->
+        <section id="facets" class="explore-section" aria-labelledby="facets-heading">
+            <div class="explore-section-head">
+                <h2 id="facets-heading">Browse by facet</h2>
+                <span class="explore-section-meta">{{ exploreListings.facetGroups.length }} indexes</span>
+            </div>
+
+            <div class="facet-grid">
+                {% for group in exploreListings.facetGroups %}
+                <div id="facet-{{ group.facet }}" class="facet-block{% if group.items.length > 18 %} is-wide{% endif %}">
+                    <div class="facet-block-head">
+                        <h3>{{ group.label }}</h3>
+                        <span class="facet-block-count">{{ group.items.length }}</span>
+                    </div>
+                    <ul class="explore-terms">
+                        {% for c in group.items %}
+                        <li>
+                            <a href="{{ c.url }}">{{ c.name }}<span class="count">{{ c.count | commafy }}</span></a>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+                {% endfor %}
+            </div>
+        </section>
 
     </div>
 </main>
