@@ -1,0 +1,2427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Collections · Hudson Street Library</title>
+<link rel="canonical" href="https://hudsonstreetlibrary.com/collection-explore.html">
+
+<link rel="icon" type="image/svg+xml" href="/assets/images/favicon.svg">
+<link rel="stylesheet" href="/assets/css/tailwind.css">
+<link rel="stylesheet" href="/assets/css/design-system.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<style>
+    /*
+      Written strictly in the site's letterpress-editorial language (see
+      .claude/rules/design-language.md and src/wings.njk): square corners,
+      no fills/cards/buttons, hairline rules, Literata for titles/prose,
+      Archivo Narrow uppercase tracked in slate for labels and counts.
+    */
+    :root {
+        --color-ink: #13161B;
+        --color-paper: #F4F5F7;
+        --color-slate: #5B6B84;
+        --color-border: rgba(19, 22, 27, 0.12);
+    }
+
+    * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+    }
+
+    body {
+        background: var(--color-paper);
+        color: var(--color-ink);
+        font-family: 'Literata', Georgia, serif;
+        line-height: 1.5;
+    }
+
+    .explore-page {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 5rem 2rem 6rem;
+        font-family: 'Literata', Georgia, serif;
+        color: var(--color-ink);
+    }
+
+    /* Masthead */
+    .explore-masthead {
+        text-align: center;
+        max-width: 70ch;
+        margin: 0 auto 3.5rem;
+    }
+
+    .explore-eyebrow {
+        font-family: 'Archivo Narrow', sans-serif;
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        color: var(--color-slate);
+        margin-bottom: 1.25rem;
+    }
+
+    .explore-title {
+        font-family: 'Literata', Georgia, serif;
+        font-size: clamp(2.5rem, 6vw, 4rem);
+        font-weight: 700;
+        line-height: 1;
+        letter-spacing: -0.02em;
+        color: var(--color-ink);
+        margin-bottom: 1.5rem;
+    }
+
+    .explore-intro {
+        font-size: clamp(1.0625rem, 2vw, 1.25rem);
+        line-height: 1.7;
+        font-weight: 300;
+        margin: 0 auto;
+    }
+
+    .explore-count {
+        font-family: 'Archivo Narrow', sans-serif;
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.15em;
+        text-transform: uppercase;
+        color: var(--color-slate);
+        margin-top: 1.75rem;
+    }
+
+    .explore-links {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0.75rem 2.5rem;
+        margin-top: 1.25rem;
+    }
+
+    .explore-links a {
+        font-family: 'Archivo Narrow', sans-serif;
+        font-size: 0.875rem;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--color-ink);
+        text-decoration: none;
+        border-bottom: 1px solid var(--color-border);
+        padding-bottom: 2px;
+        transition: border-color 0.25s ease;
+    }
+
+    .explore-links a:hover { border-bottom-color: var(--color-slate); }
+
+    /* Jump navigation bar — hairline top/bottom, pure text links */
+    .explore-jump {
+        border-top: 1px solid var(--color-border);
+        border-bottom: 1px solid var(--color-border);
+        padding: 1rem 0;
+        margin-bottom: 4.5rem;
+    }
+
+    .explore-jump-list {
+        list-style: none;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0.75rem 1.75rem;
+        margin: 0;
+        padding: 0;
+    }
+
+    .explore-jump-list a {
+        font-family: 'Archivo Narrow', sans-serif;
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--color-slate);
+        text-decoration: none;
+        transition: color 0.2s ease;
+    }
+
+    .explore-jump-list a:hover,
+    .explore-jump-list a:focus-visible {
+        color: var(--color-ink);
+    }
+
+    /* Section headings — small slate uppercase over a hairline rule */
+    .explore-section {
+        margin-bottom: 5rem;
+        scroll-margin-top: 5.5rem;
+    }
+
+    .explore-section:last-child { margin-bottom: 0; }
+
+    .explore-section-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 1rem;
+        padding-bottom: 0.75rem;
+        margin-bottom: 2rem;
+        border-bottom: 1px solid var(--color-border);
+    }
+
+    .explore-section-head h2 {
+        font-family: 'Archivo Narrow', sans-serif;
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        color: var(--color-slate);
+    }
+
+    .explore-section-meta {
+        font-family: 'Archivo Narrow', sans-serif;
+        font-size: 0.6875rem;
+        font-weight: 700;
+        letter-spacing: 0.15em;
+        text-transform: uppercase;
+        color: var(--color-slate);
+    }
+
+    /* Curated shelves — hairline rows with multi-cover shelf strip */
+    .curated-list {
+        display: block;
+    }
+
+    .curated-row {
+        display: grid;
+        grid-template-columns: 236px minmax(0, 1fr);
+        gap: 2.25rem;
+        align-items: start;
+        padding: 2rem 0;
+        border-bottom: 1px solid var(--color-border);
+        text-decoration: none;
+        color: var(--color-ink);
+    }
+
+    .curated-row:first-child { padding-top: 0.25rem; }
+
+    /* Multi-cover shelf strip: up to 4 book covers side by side */
+    .shelf-strip {
+        display: grid;
+        grid-template-columns: repeat(4, 54px);
+        gap: 6px;
+        align-items: end;
+    }
+
+    .shelf-cover {
+        width: 54px;
+        aspect-ratio: 3 / 4;
+        overflow: hidden;
+        border: 1px solid var(--color-border);
+        background: #ffffff;
+        box-shadow: 0 2px 8px rgba(19, 22, 27, 0.08);
+    }
+
+    .shelf-cover.is-empty {
+        background: transparent;
+        box-shadow: none;
+        border-style: dashed;
+    }
+
+    .shelf-cover img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+    }
+
+    .curated-body {
+        min-width: 0;
+    }
+
+    .curated-kicker {
+        font-family: 'Archivo Narrow', sans-serif;
+        font-size: 0.6875rem;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--color-slate);
+        margin-bottom: 0.4rem;
+    }
+
+    .curated-row h3 {
+        font-family: 'Literata', Georgia, serif;
+        font-size: 1.375rem;
+        font-weight: 700;
+        line-height: 1.25;
+        color: var(--color-ink);
+        margin-bottom: 0.5rem;
+        transition: color 0.2s ease;
+    }
+
+    .curated-row:hover h3 { color: var(--color-slate); }
+
+    .curated-row p {
+        font-size: 0.9375rem;
+        line-height: 1.65;
+        font-weight: 300;
+        color: var(--color-ink);
+        max-width: 68ch;
+        margin-left: 0;
+        margin-right: 0;
+    }
+
+    .curated-latest {
+        margin-top: 0.85rem;
+        font-size: 0.875rem;
+        line-height: 1.45;
+        color: var(--color-slate);
+    }
+
+    .curated-latest-label {
+        font-family: 'Archivo Narrow', sans-serif;
+        font-size: 0.6875rem;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--color-slate);
+        margin-right: 0.5rem;
+    }
+
+    .curated-latest-title {
+        font-style: italic;
+        color: var(--color-ink);
+    }
+
+    /* Browse by Facet — compact 2-column ledger */
+    .facet-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 3.5rem 4rem;
+        align-items: start;
+    }
+
+    .facet-block {
+        scroll-margin-top: 5.5rem;
+        min-width: 0;
+    }
+
+    .facet-block.is-wide {
+        grid-column: 1 / -1;
+    }
+
+    .facet-block-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 1rem;
+        padding-bottom: 0.65rem;
+        margin-bottom: 1.35rem;
+        border-bottom: 1px solid var(--color-border);
+    }
+
+    .facet-block-head h3 {
+        font-family: 'Archivo Narrow', sans-serif;
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        color: var(--color-slate);
+    }
+
+    .facet-block-count {
+        font-family: 'Archivo Narrow', sans-serif;
+        font-size: 0.6875rem;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--color-slate);
+    }
+
+    .explore-terms {
+        list-style: none;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.65rem 2rem;
+        margin: 0;
+        padding: 0;
+    }
+
+    .explore-terms a {
+        text-decoration: none;
+        color: var(--color-ink);
+        font-size: 1rem;
+        line-height: 1.45;
+        transition: color 0.2s ease;
+    }
+
+    .explore-terms a:hover { color: var(--color-slate); }
+
+    .explore-terms .count {
+        font-family: 'Archivo Narrow', sans-serif;
+        font-size: 0.6875rem;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        color: var(--color-slate);
+        margin-left: 0.35rem;
+    }
+
+    @media (max-width: 860px) {
+        .curated-row {
+            grid-template-columns: 1fr;
+            gap: 1.25rem;
+        }
+
+        .facet-grid {
+            grid-template-columns: 1fr;
+            gap: 3rem;
+        }
+    }
+
+    @media (max-width: 768px) {
+        .explore-page { padding: 3rem 1.25rem 4rem; }
+        .explore-masthead { margin-bottom: 2.5rem; }
+        .explore-jump { margin-bottom: 3rem; }
+        .shelf-strip {
+            grid-template-columns: repeat(4, minmax(0, 54px));
+        }
+        .shelf-cover {
+            width: 100%;
+        }
+    }
+</style>
+</head>
+<body>
+
+
+
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@400;600;700&family=Crimson+Pro:wght@300;400;500;600;700&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&display=swap" rel="stylesheet">
+
+<style>
+    .site-header {
+        font-family: 'Literata', Georgia, serif;
+    }
+    .site-header .site-logo {
+        font-family: 'Crimson Pro', Georgia, serif;
+        font-weight: 700;
+        letter-spacing: 0.01em;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.55rem;
+        white-space: nowrap;
+    }
+    /* Book-spines mark (same drawing as the favicon). Inlined with
+       fill: currentColor rather than <img src=favicon.svg> because the
+       SVG file self-inverts to off-white in OS dark mode and would
+       disappear against the white header. */
+    .site-header .logo-mark {
+        width: 1.3em;
+        height: 1.3em;
+        display: block;
+        flex-shrink: 0;
+        fill: currentColor;
+    }
+    .site-header .nav-link {
+        font-family: 'Literata', Georgia, serif;
+        font-size: 1.0625rem;
+        font-weight: 400;
+        letter-spacing: 0.005em;
+    }
+    .site-header .nav-link[aria-current="page"],
+    .site-header .nav-link-active {
+        font-weight: 600;
+    }
+    .site-header #mobile-nav-menu a {
+        font-family: 'Literata', Georgia, serif;
+        font-size: 1.0625rem;
+    }
+
+    /*
+      Mobile menu uses self-contained, component-scoped CSS rather than
+      Tailwind utilities, so its layout can't be broken by global stylesheet
+      changes. This originally fixed an invisible-sliver bug: design-system.css
+      ships an unlayered `* { padding: 0 }` reset that beats Tailwind's layered
+      utilities and collapsed the old icon-only button. The self-contained
+      styling is kept deliberately.
+    */
+    .site-header .menu-toggle { display: none; }
+    .site-header .mobile-nav { display: none; }
+
+    /*
+      Mobile scroll-jitter fix.
+      The header ships as `sticky top-0 bg-white/95 backdrop-blur-sm`. On mobile
+      a sticky bar with backdrop-filter: blur() forces the browser to re-sample
+      and re-blur the pixels scrolling beneath it every frame; on mobile GPUs
+      that readback lags the scroll compositor and the bar (and the text passing
+      under it) shudders. Drop the blur and use an opaque background on small
+      screens — the frosted-glass effect stays desktop-only. The doubled
+      `.site-header.site-header` selector out-specifies the `bg-white/95` and
+      `backdrop-blur-sm` utility classes without needing !important.
+    */
+    @media (max-width: 900px), (hover: none) and (pointer: coarse) {
+        .site-header.site-header {
+            background-color: #ffffff;
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+            /* Promote the sticky bar to its own compositor layer so it isn't
+               re-rasterized against the scrolling content every frame — this
+               is what stops the header (and the text under it) juddering on
+               mobile. Pairs with dropping the backdrop blur above. */
+            transform: translateZ(0);
+            -webkit-transform: translateZ(0);
+            will-change: transform;
+        }
+    }
+
+    @media (max-width: 767px) {
+        .site-header > div {
+            padding-left: 1rem;
+            padding-right: 1rem;
+        }
+        .site-header > div > div {
+            gap: 0.5rem;
+        }
+        .site-header .site-logo {
+            font-size: 0.9375rem;
+            gap: 0.35rem;
+            min-width: 0;
+        }
+        .site-header .menu-toggle {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            padding: 0.375rem 0.6rem;
+            border: 1px solid rgba(0, 49, 0, 0.3);
+            border-radius: 0.5rem;
+            background: #ffffff;
+            color: #003100;
+            cursor: pointer;
+            line-height: 1;
+            flex-shrink: 0;
+        }
+        .site-header .menu-toggle:hover { background: #f0f5f0; }
+        .site-header .menu-toggle:focus-visible {
+            outline: 2px solid #003100;
+            outline-offset: 2px;
+        }
+        .site-header .menu-toggle svg {
+            width: 18px;
+            height: 18px;
+            display: block;
+            flex-shrink: 0;
+        }
+        .site-header .menu-toggle .menu-toggle-label {
+            font-family: 'Literata', Georgia, serif;
+            font-weight: 600;
+            font-size: 0.75rem;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+        }
+        .site-header .menu-toggle .icon-close { display: none; }
+        .site-header .menu-toggle[aria-expanded="true"] .icon-open { display: none; }
+        .site-header .menu-toggle[aria-expanded="true"] .icon-close { display: block; }
+
+        .site-header .mobile-nav.is-open {
+            display: flex;
+            flex-direction: column;
+        }
+        .site-header .mobile-nav {
+            position: absolute;
+            top: 100%;
+            left: 0;
+            right: 0;
+            background: #ffffff;
+            border-top: 1px solid rgba(0, 0, 0, 0.08);
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.12);
+            padding: 0.5rem;
+            z-index: 40;
+        }
+        .site-header .mobile-nav a {
+            display: block;
+            padding: 0.75rem 1rem;
+            border-radius: 0.375rem;
+            color: #404040;
+            text-decoration: none;
+        }
+        .site-header .mobile-nav a:hover {
+            background: #f0f5f0;
+            color: #002000;
+        }
+    }
+</style>
+
+<header class="site-header sticky top-0 z-10 bg-white/95 backdrop-blur-sm border-b border-black/8">
+    <div class="mx-auto max-w-6xl px-6 py-4">
+        <div class="flex items-center justify-between">
+            <!-- Logo/Site Title -->
+            <a href="/" class="site-logo text-xl sm:text-2xl font-bold tracking-tight text-teal-900" style="text-decoration: none;">
+                <svg class="logo-mark" viewBox="0 0 512 512" aria-hidden="true" focusable="false">
+                    <rect x="38" y="128" width="72" height="318"/>
+                    <rect x="138" y="68" width="76" height="378"/>
+                    <rect x="242" y="100" width="72" height="346"/>
+                    <rect x="346" y="86" width="74" height="360" transform="rotate(9 346 446)"/>
+                </svg>
+                HUDSON STREET LIBRARY
+            </a>
+
+            <!-- Desktop Navigation -->
+            <nav id="main-nav" class="hidden md:flex items-center gap-1">
+                <a href="/#about"
+                   class="nav-link ">
+                   About
+                </a>
+                <a href="/collection-explore.html"
+                   class="nav-link nav-link-active">
+                   Collections
+                </a>
+                <a href="/static-demo/"
+                   class="nav-link ">
+                   Search
+                </a>
+                <a href="/#publications"
+                   class="nav-link ">
+                   Publications
+                </a>
+                <a href="/news.html"
+                   class="nav-link ">
+                   News
+                </a>
+                
+                <a href="/collections/recently_added.html"
+                   class="nav-link ">
+                   Accessions
+                </a>
+                
+            </nav>
+
+            <!-- Mobile Menu Button -->
+            <!-- Icon + visible "Menu" label so the control is obvious on mobile.
+                 Sizing/visibility come from the unlayered styles above, not
+                 Tailwind utilities (see note in the <style> block). Icons are
+                 inline SVGs so the menu works on pages without an icon font. -->
+            <button class="menu-toggle"
+                    aria-label="Toggle menu"
+                    aria-controls="mobile-nav-menu"
+                    aria-expanded="false"
+                    onclick="toggleMobileMenu()">
+                <svg class="icon-open" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+                </svg>
+                <svg class="icon-close" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
+                </svg>
+                <span class="menu-toggle-label">Menu</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Mobile Navigation Menu -->
+    <nav id="mobile-nav-menu" class="mobile-nav" aria-label="Mobile navigation">
+        <a href="/#about">About</a>
+        <a href="/collection-explore.html">Collections</a>
+        <a href="/static-demo/">Search</a>
+        <a href="/#publications">Publications</a>
+        <a href="/news.html">News</a>
+        <a href="/collections/recently_added.html">Accessions</a>
+        
+    </nav>
+</header>
+
+<script>
+function closeMobileMenu(restoreFocus) {
+    const menu = document.getElementById('mobile-nav-menu');
+    const button = document.querySelector('button[aria-controls="mobile-nav-menu"]');
+    if (!menu || !menu.classList.contains('is-open')) return;
+    menu.classList.remove('is-open');
+    if (button) {
+        button.setAttribute('aria-expanded', 'false');
+        if (restoreFocus) button.focus();
+    }
+}
+
+function toggleMobileMenu() {
+    const menu = document.getElementById('mobile-nav-menu');
+    const button = document.querySelector('button[aria-controls="mobile-nav-menu"]');
+    if (!menu) return;
+    const willOpen = !menu.classList.contains('is-open');
+
+    menu.classList.toggle('is-open', willOpen);
+    // Icon swap (hamburger <-> X) is driven by aria-expanded in CSS.
+    if (button) button.setAttribute('aria-expanded', String(willOpen));
+}
+
+document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') {
+        closeMobileMenu(true);
+    }
+});
+</script>
+
+
+<main>
+    <div class="explore-page">
+
+        <div class="explore-masthead">
+            <div class="explore-eyebrow">Hudson Street Library</div>
+            <h1 class="explore-title">Collections</h1>
+            <p class="explore-intro">
+                Curated shelves assembled by hand come first, each previewed by its most recent additions.
+                Below them is the full index of the art and photography wing by theme, medium, genre,
+                format, place, era, person, series, and decade.
+            </p>
+            <div class="explore-count">141 collections</div>
+            <div class="explore-links">
+                <a href="/tags/">All tags A–Z</a>
+                <a href="/collections/recently_added.html">Recently added</a>
+            </div>
+        </div>
+
+        <nav class="explore-jump" aria-label="Jump to collection sections">
+            <ul class="explore-jump-list">
+                <li><a href="#curated">Curated shelves</a></li>
+                
+                <li><a href="#facet-theme">Themes</a></li>
+                
+                <li><a href="#facet-medium">Mediums</a></li>
+                
+                <li><a href="#facet-genre">Genres</a></li>
+                
+                <li><a href="#facet-format">Formats</a></li>
+                
+                <li><a href="#facet-place">Places</a></li>
+                
+                <li><a href="#facet-period">Eras</a></li>
+                
+                <li><a href="#facet-person">Artists &amp; Authors</a></li>
+                
+                <li><a href="#facet-series">Series &amp; Imprints</a></li>
+                
+                <li><a href="#facet-published">Published</a></li>
+                
+            </ul>
+        </nav>
+
+        <!-- 1. Curated Shelves -->
+        <section id="curated" class="explore-section" aria-labelledby="curated-heading">
+            <div class="explore-section-head">
+                <h2 id="curated-heading">Curated shelves</h2>
+                <span class="explore-section-meta">27 shelves</span>
+            </div>
+
+            <div class="curated-list">
+                
+                <a href="/collections/barbara-kruger.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/kruger_barbara_untitled_kiss_stool_60_2019.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/kruger_barbara_untitled_mirror_2024.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/kruger_barbara_untitled_surveillance_is_your_busywork_1983.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/kruger_barbara_untitled_flag_bandana_2020.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                22 books
+                            
+                             · Featured shelf
+                        </div>
+                        <h3>Barbara Kruger</h3>
+                        <p>Books, catalogues, magazine covers, multiples and ephemera by Barbara Kruger, from the 1983 ICA London catalogue to the 2024 Serpentine mirror.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Untitled (Kiss), Stool 60</span> — Barbara Kruger
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/collage-collections.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/Beube_Breaking_the_Codex_Bookwork_Collage_and_Mixed_Media_9780615459196.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/van_beek_ruth_houseplants_covered_with_snow_1204.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/tanaami_keiichi_killer_joes_early_times_1965_73_9783863353568.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/gerace_anthony_and_another_thing_9781944005122.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                78 books
+                            
+                             · Featured shelf
+                        </div>
+                        <h3>Collage Collections</h3>
+                        <p>Exploring the art of assemblage and juxtaposition through photographic collage, cut-and-paste techniques, and related visual works. The works below are part of an actively curated collection of books on collage in the Hudson Street Library.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Breaking the Codex: Bookwork, Collage, and Mixed Media</span> — Doug Beube
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/comme-des-garcons.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/newman_terry_the_genius_of_rei_kawakubo_9781788843324.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/comme_des_garcons_six_new_again_06_08.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/comme_des_garcons_six_new_again_03_04.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/comme_des_garcons_six_new_again_01_02.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                7 books
+                            
+                             · Featured shelf
+                        </div>
+                        <h3>Comme des Garçons Related</h3>
+                        <p>Exploring the influential and avant-garde world of Rei Kawakubo and Comme des Garçons through books, publications, and related materials.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">The Genius of Rei Kawakubo: The Woman Who Founded Comme des Garçons</span> — Terry Newman
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/magazines.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/toilet-paper/toilet-paper-22.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/shah_chinar_dossier_vol_1_cctv_buddha_9789356270190.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/gayletter_gayletter_issue_18_2023.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/apartamento/apartamento-37.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                226 books
+                            
+                             · Featured shelf
+                        </div>
+                        <h3>Magazines</h3>
+                        <p>Independent and art magazines exploring photography, design, and visual culture.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Toilet Paper Issue 22</span> — Toilet Paper Magazine
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/one-picture-book.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/iacolutti_giulia_one_picture_book_two_56_total_football_9781590056387.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/turba_ilaria_one_picture_book_two_55_les_pains_du_desir_9781590056370.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/todde_francesca_one_picture_book_two_54_the_shipwreck_9781590056363.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/de_maffei_camilla_one_picture_book_two_53_correspondences_9781590056356.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                57 books
+                            
+                             · Featured shelf
+                        </div>
+                        <h3>One Picture Book Two</h3>
+                        <p>Nazraeli Press&#39;s celebrated series of limited edition photography books. Each volume is limited to 500 numbered copies and includes a removable, signed, original 5x7 inch print by the artist. Featuring work by masters like Daido Moriyama, Michael Kenna, Todd Hido, Alec Soth, and Carrie Mae Weems.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">One Picture Book Two Vol 56: Total Football</span> — Giulia Iacolutti
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/richard-prince.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/prince_richard_cowboy_9783791359687.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/prince_richard_high_times_magazine_2019.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/prince_richard_tell_me_everything_9780847877577.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/doeringer_eric_cliffs_notes_for_catcher_in_the_rye_by_richard_prince.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                85 books
+                            
+                             · Featured shelf
+                        </div>
+                        <h3>Richard Prince</h3>
+                        <p>A barely comprehensive, not even close to complete collection of publications by and about Richard Prince, the influential American artist known for his appropriation photography, cowboys, jokes, and social media work.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Cowboy</span> — Richard Prince
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/wombat-artist-boxes.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/Wombat_Artist_Box_46_Kourtney_Roy.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/Wombat_Artist_Box_45_Cristina_de_Middel.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/Wombat_Artist_Box_44_Zhong_Lin.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/Wombat_Artist_Box_42_Elizaveta_Porodina.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                17 books
+                            
+                             · Featured shelf
+                        </div>
+                        <h3>Wombat Artist Boxes</h3>
+                        <p>Limited edition photography portfolios produced by Wombat Paris. Each box contains museum-quality numbered prints on Hahnemühle paper, printed by Processus lab, and unpublished portfolios from contemporary photographers. Hand-assembled, numbered, and stamp-dated in limited editions.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Kourtney Roy - Monster Inside</span> — Wombat Artist Box 46
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/afm.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/afm/afm-issue-3.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/afm/afm-issue-1.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/afm/afm-issue-2.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                3 books
+                            
+                            
+                        </div>
+                        <h3>AFM Magazine</h3>
+                        <p>A biannual magazine dedicated to fashion, art, and contemporary culture.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">AFM Issue 3: Rooms with a View</span> — A Fucking Magazine
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/apartamento.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/apartamento/apartamento-37.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/apartamento/apartamento-38.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/apartamento/apartamento-36.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/apartamento/apartamento-35.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                36 books
+                            
+                            
+                        </div>
+                        <h3>Apartamento Magazine</h3>
+                        <p>Today&#39;s most influential, inspiring, and honest interiors publication. Exploring the intimate relationship between people and their private spaces since 2008.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Apartamento Issue 37</span> — Apartamento Magazine
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/black-photographers.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/sepuya_paul_mpagi_focus_desire_9783959059763.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/parks_gordon_collected_works_study_edition_9783958292628.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/parks_gordon_the_atmosphere_of_crime_1957_9783958296961.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/Keisha_Scarville_Passports.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                8 books
+                            
+                            
+                        </div>
+                        <h3>Black Photographers</h3>
+                        <p>Photography books by and about Black photographers, exploring their unique perspectives, communities, and contributions to visual culture.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Focus. Desire.</span> — Paul Mpagi Sepuya
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/butt.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/butt/butt-37.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/butt/butt-36.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/butt/butt-35.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/butt/butt-34.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                35 books
+                            
+                            
+                        </div>
+                        <h3>BUTT Magazine</h3>
+                        <p>Legendary independent gay culture and lifestyle magazine known for its distinctive photography, intimate interviews, and honest storytelling. Published from 2001 to 2011, relaunched in 2023.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">BUTT Magazine #37</span> — BUTT Magazine
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/disaster.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/Les_Oiseaux_9782492175626.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/odermatt_arnold_karambolage_9783869309316.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/Pickering_Explosions_Fires_and_Public_Order_9781597111232.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/Botz_The_Nutshell_Studies_of_Unexplained_Death_9781580931458.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                10 books
+                            
+                            
+                        </div>
+                        <h3>Disaster</h3>
+                        <p>Photobooks documenting catastrophe, violence, and human tragedy. From Goya&#39;s pioneering protest etchings to forensic photography and photojournalism capturing accidents, emergencies, and war.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Les Oiseaux</span> — Lola Raban-Oliva, Jean-René Etienne
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/ephemera.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/comme_des_garcons_six_new_again_06_08.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/comme_des_garcons_six_new_again_03_04.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/comme_des_garcons_six_new_again_01_02.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/kruger_barbara_untitled_flag_bandana_2020.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                43 books
+                            
+                            
+                        </div>
+                        <h3>Ephemera</h3>
+                        <p>Everything in the library tagged Ephemera: the invitations, stickers, postcards and other printed matter of the Ephemera wing, alongside the books and magazines in the art wing that are tagged the same way.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Six New Again 06+08</span> — Comme des Garçons
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/esophus.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/esopus/esopus-25.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/esopus/esopus-24.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/esopus/esopus-23.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/esopus/esopus-22.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                7 books
+                            
+                            
+                        </div>
+                        <h3>Esopus</h3>
+                        <p>An award-winning arts annual published from 2003 to 2018 by the Esopus Foundation. Each issue featured six long-form contemporary artists&#39; projects alongside personal essays, artist portfolios, visual essays, interviews, poetry, fiction, and a themed audio compilation.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Esopus Issue 25</span> — Esopus Magazine
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/le-petit-vouyer.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/le-petit-voyeur/Le_Petit_Voyeur_Vol_7_SE.gif" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/le-petit-voyeur/Le_Petit_Voyeur_Vol_6_Shop-1.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/le-petit-voyeur/Le_Petit_Voyeur_Vol_5_Shop-1.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/le-petit-voyeur/Le_Petit_Voyeur_Vol_4_Shop-1.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                7 books
+                            
+                            
+                        </div>
+                        <h3>Le Petit Voyeur</h3>
+                        <p>A curated photography magazine featuring exceptional contemporary photographers. Published 2013-2021.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Le Petit Voyeur Issue 7</span> — Le Petit Voyeur Magazine
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/matsuda-fashion-catalogs.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/fpo-nicole-times.svg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/matsuda_mitsuhiro_nicole_times_vol_36.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/matsuda_mitsuhiro_nicole_times_vol_31.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/matsuda_mitsuhiro_nicole_times_vol_20.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                36 books
+                            
+                            
+                        </div>
+                        <h3>Matsuda Fashion Catalogues</h3>
+                        <p>A collection of rare and influential fashion catalogues from Japanese designer Mitsuhiro Matsuda (published between 1984–1993)</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Nicole times, vol.</span> — Mitsuhiro Matsuda
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/music-photobooks.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/hamilton_james_you_should_have_heard_just_what_i_seen_9781616234959.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/donno_a_martegani_eds_e_de_yes_yes_yes_alternative_press_1966_1977_from_provo_to_punk_9788887071627.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/mccormick_neil_u2_by_u2_signed_by_band_2_copies_9780060776756.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/peterson_charles_touch_me_im_sick_9781576873915.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                35 books
+                            
+                            
+                        </div>
+                        <h3>Music Photobooks</h3>
+                        <p>Capturing the energy, aesthetic, and personalities of music scenes and artists through the lens of photography.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">You Should Have Heard Just What I Seen</span> — James Hamilton
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/new-york-city.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/gayletter_gayletter_issue_18_2023.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/kruger_barbara_new_york_magazine_may_9_22_2022_2022.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/kruger_barbara_new_york_magazine_october_31_november_13_2016_2016.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/sewall_ruskin_yvonne_high_on_rebellion_inside_the_underground_at_maxs_kansas_city_9781560251835.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                139 books
+                            
+                            
+                        </div>
+                        <h3>New York City</h3>
+                        <p>Books about New York from every wing of the library: photographs of its streets, subways, rooftops and living rooms, records of the downtown clubs from Max&#39;s Kansas City to Area, studies of its buildings, and the city&#39;s own transit manual.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">GAYLETTER Issue 18</span> — GAYLETTER
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/purple-magazine.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/purple-magazine/covers/purple-45-glamour.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/purple-magazine/covers/purple-44-analog.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/purple-magazine/covers/purple-43-tokyo.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/purple-magazine/covers/purple-42-magic.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                46 books
+                            
+                            
+                        </div>
+                        <h3>Purple Magazine</h3>
+                        <p>An influential French fashion and contemporary culture magazine founded in Paris in 1992 by Elein Fleiss and Olivier Zahm. Purple emerged as a reaction against the superficial glamour of the 1980s, pioneering the &quot;anti-fashion&quot; aesthetic and becoming synonymous with the new realism in fashion photography through collaborators like Juergen Teller, Terry Richardson, Wolfgang Tillmans, and Mario Sorrenti.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Purple Magazine Issue 45: The New Glamour Issue</span> — Purple Magazine
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/queer-culture.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/stellar_stanley_dont_worry_boys_9781912719808.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/schneider_gary_salters_cottages_9780996657464.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/states_chad_cruising_9781576875834.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/tillmans_wolfgang_wolfgang_tillmans_9783822888537.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                87 books
+                            
+                            
+                        </div>
+                        <h3>Queer Culture</h3>
+                        <p>Queer photography, artists&#39; books, zines, and visual culture from the collection — physique photography and its archives, the West Side piers, Fire Island, drag and nightlife, erotica, appropriation, and queer art history. A growing collection.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Don&#39;t Worry Boys</span> — Stanley Stellar
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/record-culture.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/Record_Culture_Magazine_Issue_11_9772711992004.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/record_culture_record_culture_issue_10_2022.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/record_culture_record_culture_issue_9_2021.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/record_culture_record_culture_issue_8_2020.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                11 books
+                            
+                            
+                        </div>
+                        <h3>Record Culture Magazine</h3>
+                        <p>A magazine celebrating vinyl culture, album art, and the rich history of recorded music.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Record Culture Magazine Issue 11</span> — Record Culture Magazine
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/slanted.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/slanted_slanted_magazine_47_digital_tools_9783948440961.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/slanted_slanted_magazine_37_ai_noisbn.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/slanted/slanted-46-cairo.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/slanted/slanted-45-sex.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                4 books
+                            
+                            
+                        </div>
+                        <h3>Slanted Magazine</h3>
+                        <p>A magazine about type, graphic design, and visual culture from around the world.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Slanted Magazine #47—Digital Tools</span> — Slanted Publishers
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/surveillance-index.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/shah_chinar_dossier_vol_1_cctv_buddha_9789356270190.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/bolzoni_alessio_accumulo.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/lambelet_clement_two_donkeys_in_a_war_zone_9791090306660.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/stucky_spencer_blanche_on_the_lam.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                157 books
+                            
+                            
+                        </div>
+                        <h3>Surveillance Index</h3>
+                        <p>Photography books about watchers and the watched: photobooks and artists&#39; books, all from the art wing. The index is kept in two editions, and the first was published as a printed guide to one hundred of the books.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Dossier Vol. 1: CCTV Buddha</span> — Chinar Shah
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/surveillance-index-edition-two.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/shah_chinar_dossier_vol_1_cctv_buddha_9789356270190.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/lambelet_clement_two_donkeys_in_a_war_zone_9791090306660.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/monzon_oscar_karma_9791090306257.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/nussli_christof_withheld_due_to_9783952471005.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                54 books
+                            
+                            
+                        </div>
+                        <h3>Surveillance Index Edition Two</h3>
+                        <p>The second edition of the Surveillance Index: the photography books in the index that are not in Edition One. Edition Two is in production, and this list is incomplete.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Dossier Vol. 1: CCTV Buddha</span> — Chinar Shah
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/tissue.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/tissue/tissue-5.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/tissue/tissue-4.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/tissue/tissue-3.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/tissue/tissue-2.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                5 books
+                            
+                            
+                        </div>
+                        <h3>TISSUE Magazine</h3>
+                        <p>Independent art and media magazine published from 2011 to 2022, devoted — in its own words — to life and death. Across five print issues, TISSUE mixed photography, nightlife, sexuality, and contemporary culture with a restless, collaged design language. The library holds the complete print run, N°1 through N°5.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Tissue Magazine N°5</span> — Tissue Magazine
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/toilet-paper.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/toilet-paper/toilet-paper-22.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/toilet-paper/toilet-paper-diamond-collection.png" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/toilet-paper/toilet-paper-deluxe-volume.png" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/magazines/toilet-paper/toilet-paper-20.png" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                23 books
+                            
+                            
+                        </div>
+                        <h3>Toilet Paper</h3>
+                        <p>An artists&#39; magazine created by Maurizio Cattelan and Pierpaolo Ferrari, featuring provocative photography and surreal imagery. Since 2010, Toilet Paper has combined commercial photography with twisted narrative tableaux, challenging the limits of the contemporary art economy.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Toilet Paper Issue 22</span> — Toilet Paper Magazine
+                        </div>
+                        
+                    </div>
+                </a>
+                
+                <a href="/collections/useful-photography.html" class="curated-row">
+                    <div class="shelf-strip" aria-hidden="true">
+                        
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/khandekar_narayan_collecting_colour_9789491444487.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/Kessels_Useful_Photography_013_9789070478438.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/Kessels_Useful_Photography_012_9789070478407.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                            <div class="shelf-cover">
+                                <img src="/assets/images/books/Kessels_Useful_Photography_010_9789070478346.jpg" alt="" loading="lazy">
+                            </div>
+                            
+                        
+                    </div>
+
+                    <div class="curated-body">
+                        <div class="curated-kicker">
+                            
+                                12 books
+                            
+                            
+                        </div>
+                        <h3>Useful Photography</h3>
+                        <p>The complete run of Useful Photography, the influential Dutch annual publication devoted to functional, everyday, and anonymous photography.</p>
+                        
+                        <div class="curated-latest">
+                            <span class="curated-latest-label">Latest add</span>
+                            <span class="curated-latest-title">Collecting Colour</span> — Narayan Khandekar
+                        </div>
+                        
+                    </div>
+                </a>
+                
+            </div>
+        </section>
+
+        <!-- 2. Browse by Facet (compact 2-column ledger) -->
+        <section id="facets" class="explore-section" aria-labelledby="facets-heading">
+            <div class="explore-section-head">
+                <h2 id="facets-heading">Browse by facet</h2>
+                <span class="explore-section-meta">9 indexes</span>
+            </div>
+
+            <div class="facet-grid">
+                
+                <div id="facet-theme" class="facet-block">
+                    <div class="facet-block-head">
+                        <h3>Themes</h3>
+                        <span class="facet-block-count">17</span>
+                    </div>
+                    <ul class="explore-terms">
+                        
+                        <li>
+                            <a href="/collections/surveillance.html">Surveillance<span class="count">169</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/fashion.html">Fashion<span class="count">139</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/queer-culture.html">Queer Culture<span class="count">87</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/music.html">Music<span class="count">76</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/culture.html">Culture<span class="count">68</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/pop-culture.html">Pop Culture<span class="count">56</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/punk.html">Punk<span class="count">50</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/architecture.html">Architecture<span class="count">44</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/japanese-fashion.html">Japanese Fashion<span class="count">37</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/rock.html">Rock<span class="count">37</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/archive.html">Archive<span class="count">24</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/erotica.html">Erotica<span class="count">24</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/voyeurism.html">Voyeurism<span class="count">19</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/pictures-generation.html">Pictures Generation<span class="count">18</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/state-surveillance.html">State Surveillance<span class="count">18</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/feminism.html">Feminism<span class="count">15</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/nature.html">Nature<span class="count">15</span></a>
+                        </li>
+                        
+                    </ul>
+                </div>
+                
+                <div id="facet-medium" class="facet-block">
+                    <div class="facet-block-head">
+                        <h3>Mediums</h3>
+                        <span class="facet-block-count">14</span>
+                    </div>
+                    <ul class="explore-terms">
+                        
+                        <li>
+                            <a href="/collections/photography.html">Photography<span class="count">1,231</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/art.html">Art<span class="count">778</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/painting.html">Painting<span class="count">159</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/collage.html">Collage<span class="count">116</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/drawing.html">Drawing<span class="count">63</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/sculpture.html">Sculpture<span class="count">43</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/graphic-design.html">Graphic Design<span class="count">41</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/design.html">Design<span class="count">39</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/installation-art.html">Installation Art<span class="count">30</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/film.html">Film<span class="count">22</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/text-art.html">Text Art<span class="count">22</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/video-art.html">Video Art<span class="count">22</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/illustration.html">Illustration<span class="count">21</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/typography.html">Typography<span class="count">16</span></a>
+                        </li>
+                        
+                    </ul>
+                </div>
+                
+                <div id="facet-genre" class="facet-block is-wide">
+                    <div class="facet-block-head">
+                        <h3>Genres</h3>
+                        <span class="facet-block-count">19</span>
+                    </div>
+                    <ul class="explore-terms">
+                        
+                        <li>
+                            <a href="/collections/contemporary-art.html">Contemporary Art<span class="count">472</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/portraiture.html">Portraiture<span class="count">136</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/documentary.html">Documentary<span class="count">132</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/appropriation-art.html">Appropriation Art<span class="count">108</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/conceptual-art.html">Conceptual Art<span class="count">84</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/found-photography.html">Found Photography<span class="count">52</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/nudes.html">Nudes<span class="count">47</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/street-photography.html">Street Photography<span class="count">47</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/landscape.html">Landscape<span class="count">44</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/street-art.html">Street Art<span class="count">39</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/black-and-white-photography.html">Black-and-White Photography<span class="count">37</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/color-photography.html">Color Photography<span class="count">33</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/fashion-photography.html">Fashion Photography<span class="count">26</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/modernism.html">Modernism<span class="count">21</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/contemporary-photography.html">Contemporary Photography<span class="count">19</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/photojournalism.html">Photojournalism<span class="count">18</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/conceptual-photography.html">Conceptual Photography<span class="count">17</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/pop-art.html">Pop Art<span class="count">17</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/vernacular-photography.html">Vernacular Photography<span class="count">17</span></a>
+                        </li>
+                        
+                    </ul>
+                </div>
+                
+                <div id="facet-format" class="facet-block">
+                    <div class="facet-block-head">
+                        <h3>Formats</h3>
+                        <span class="facet-block-count">16</span>
+                    </div>
+                    <ul class="explore-terms">
+                        
+                        <li>
+                            <a href="/collections/photographer-monograph.html">Photographer Monograph<span class="count">446</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/photobook.html">Photobook<span class="count">356</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/exhibition-catalog.html">Exhibition Catalog<span class="count">324</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/artist-monograph.html">Artist Monograph<span class="count">323</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/artist-book.html">Artist Book<span class="count">257</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/magazines.html">Magazines<span class="count">226</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/periodical.html">Periodical<span class="count">183</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/limited-edition.html">Limited Edition<span class="count">93</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/zines.html">Zines<span class="count">75</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/museum-publication.html">Museum Publication<span class="count">45</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/self-published.html">Self-Published<span class="count">42</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/catalogs.html">Catalogs<span class="count">37</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/art-book.html">Art Book<span class="count">21</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/reference.html">Reference<span class="count">17</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/biography.html">Biography<span class="count">16</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/monograph.html">Monograph<span class="count">15</span></a>
+                        </li>
+                        
+                    </ul>
+                </div>
+                
+                <div id="facet-place" class="facet-block">
+                    <div class="facet-block-head">
+                        <h3>Places</h3>
+                        <span class="facet-block-count">5</span>
+                    </div>
+                    <ul class="explore-terms">
+                        
+                        <li>
+                            <a href="/collections/new-york-city.html">New York City<span class="count">139</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/japanese-photography.html">Japanese Photography<span class="count">46</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/american-art.html">American Art<span class="count">21</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/american-photography.html">American Photography<span class="count">19</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/japan.html">Japan<span class="count">17</span></a>
+                        </li>
+                        
+                    </ul>
+                </div>
+                
+                <div id="facet-period" class="facet-block">
+                    <div class="facet-block-head">
+                        <h3>Eras</h3>
+                        <span class="facet-block-count">2</span>
+                    </div>
+                    <ul class="explore-terms">
+                        
+                        <li>
+                            <a href="/collections/1980s.html">1980s<span class="count">40</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/1990s.html">1990s<span class="count">39</span></a>
+                        </li>
+                        
+                    </ul>
+                </div>
+                
+                <div id="facet-person" class="facet-block is-wide">
+                    <div class="facet-block-head">
+                        <h3>Artists &amp; Authors</h3>
+                        <span class="facet-block-count">39</span>
+                    </div>
+                    <ul class="explore-terms">
+                        
+                        <li>
+                            <a href="/collections/richard-prince.html">Richard Prince<span class="count">85</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/wolfgang-tillmans.html">Wolfgang Tillmans<span class="count">40</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/barbara-kruger.html">Barbara Kruger<span class="count">22</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/christopher-wool.html">Christopher Wool<span class="count">18</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/daisuke-yokota.html">Daisuke Yokota<span class="count">18</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/christopher-williams.html">Christopher Williams<span class="count">15</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/jason-nocito.html">Jason Nocito<span class="count">15</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/raymond-pettibon.html">Raymond Pettibon<span class="count">15</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/roe-ethridge.html">Roe Ethridge<span class="count">15</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/erik-kessels.html">Erik Kessels<span class="count">14</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/neo-rauch.html">Neo Rauch<span class="count">14</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/cy-twombly.html">Cy Twombly<span class="count">13</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/jack-pierson.html">Jack Pierson<span class="count">13</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/john-stezaker.html">John Stezaker<span class="count">13</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/hans-peter-feldmann.html">Hans-Peter Feldmann<span class="count">12</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/mike-kelley.html">Mike Kelley<span class="count">12</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/ren-hang.html">Ren Hang<span class="count">12</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/wade-guyton.html">Wade Guyton<span class="count">12</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/edward-ruscha.html">Edward Ruscha<span class="count">11</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/gerhard-richter.html">Gerhard Richter<span class="count">11</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/gordon-parks.html">Gordon Parks<span class="count">11</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/lee-lozano.html">Lee Lozano<span class="count">11</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/ari-marcopoulos.html">Ari Marcopoulos<span class="count">10</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/eric-tabuchi.html">Eric Tabuchi<span class="count">10</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/mitch-epstein.html">Mitch Epstein<span class="count">10</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/nobuyoshi-araki.html">Nobuyoshi Araki<span class="count">10</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/alex-da-corte.html">Alex Da Corte<span class="count">9</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/daido-moriyama.html">Daido Moriyama<span class="count">9</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/elizabeth-peyton.html">Elizabeth Peyton<span class="count">9</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/lewis-baltz.html">Lewis Baltz<span class="count">9</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/richard-kern.html">Richard Kern<span class="count">9</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/robert-frank.html">Robert Frank<span class="count">9</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/roy-lichtenstein.html">Roy Lichtenstein<span class="count">9</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/sophie-calle.html">Sophie Calle<span class="count">9</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/torbjorn-rodland.html">Torbjørn Rødland<span class="count">9</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/cecily-brown.html">Cecily Brown<span class="count">8</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/kerry-james-marshall.html">Kerry James Marshall<span class="count">8</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/rita-ackermann.html">Rita Ackermann<span class="count">8</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/theaster-gates.html">Theaster Gates<span class="count">8</span></a>
+                        </li>
+                        
+                    </ul>
+                </div>
+                
+                <div id="facet-series" class="facet-block">
+                    <div class="facet-block-head">
+                        <h3>Series &amp; Imprints</h3>
+                        <span class="facet-block-count">6</span>
+                    </div>
+                    <ul class="explore-terms">
+                        
+                        <li>
+                            <a href="/collections/surveillance-index.html">Surveillance Index<span class="count">157</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/surveillance-index-edition-one.html">Surveillance Index Edition One<span class="count">102</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/one-picture-book.html">One Picture Book<span class="count">57</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/surveillance-index-edition-two.html">Surveillance Index Edition Two<span class="count">54</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/nazraeli-press.html">Nazraeli Press<span class="count">48</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/purple-magazine.html">Purple Magazine<span class="count">46</span></a>
+                        </li>
+                        
+                    </ul>
+                </div>
+                
+                <div id="facet-published" class="facet-block">
+                    <div class="facet-block-head">
+                        <h3>Published</h3>
+                        <span class="facet-block-count">5</span>
+                    </div>
+                    <ul class="explore-terms">
+                        
+                        <li>
+                            <a href="/collections/published-2010s.html">Published in the 2010s<span class="count">1,353</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/published-2020s.html">Published in the 2020s<span class="count">461</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/published-2000s.html">Published in the 2000s<span class="count">323</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/published-1990s.html">Published in the 1990s<span class="count">64</span></a>
+                        </li>
+                        
+                        <li>
+                            <a href="/collections/published-1980s.html">Published in the 1980s<span class="count">20</span></a>
+                        </li>
+                        
+                    </ul>
+                </div>
+                
+            </div>
+        </section>
+
+    </div>
+</main>
+
+
+
+
+
+<footer class="bg-neutral-50 border-t border-neutral-200 mt-24 py-12">
+    <div class="container mx-auto px-6 text-center text-neutral-600">
+        
+        <p>© 2026 Hudson Street Library · <a href="/identity/" class="text-neutral-600 underline hover:text-neutral-900">Identity</a> · <a href="/colophon.html" class="text-neutral-600 underline hover:text-neutral-900">Colophon</a></p>
+    </div>
+</footer>
+
+</body>
+</html>
