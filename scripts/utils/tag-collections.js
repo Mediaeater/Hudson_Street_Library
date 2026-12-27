@@ -115,11 +115,40 @@ function buildTagCollections(books, options = {}) {
     const withCover = newestWithCover(g.books, hasCover);
     const sourceTags = [...g.sourceTags];
     const rule = g.term && g.term.rule;
+    const byTagAlone = g.hand.some(id => !g.derived.includes(id));
+
+    // Build concrete search-snippet metadata with real book titles so search
+    // results do not display internal-sounding record-rule boilerplate.
+    const sampleTitles = [...g.books]
+      .sort((a, b) => bookDate(b) - bookDate(a) || Number(b.id) - Number(a.id))
+      .map(b => (b.title || '').trim())
+      .filter(Boolean)
+      .filter((t, idx, arr) => arr.indexOf(t) === idx)
+      .slice(0, 3);
+    const includingClause = sampleTitles.length
+      ? `, including ${sampleTitles.join(', ')}`
+      : '';
+    const countLabel = `${g.books.length} ${g.books.length === 1 ? 'book' : 'books'}`;
+    let metaTitle = null;
+    let metaDescription = null;
+    if (rule === 'person') {
+      metaTitle = `${display} Books & Monographs`;
+      const relation = byTagAlone ? `by and about ${display}` : `by ${display}`;
+      metaDescription = `${countLabel} and monographs ${relation} in the Hudson Street Library${includingClause}.`;
+    } else if (rule === 'published') {
+      metaDescription = `${countLabel} published in the ${display} in the Hudson Street Library${includingClause}.`;
+    } else if (rule === 'form') {
+      metaDescription = `${countLabel} in the ${display} collection at Hudson Street Library${includingClause}.`;
+    } else {
+      metaDescription = `${countLabel} on ${display} in the Hudson Street Library${includingClause}.`;
+    }
 
     collections.push({
       slug: g.term && g.term.slug ? key : slugifyTag(display),
       title: (g.term && g.term.title) || display,
-      description: g.term ? describeTerm(rule, display, g.hand.some(id => !g.derived.includes(id))) : `Every book in the library tagged “${display}.”`,
+      description: g.term ? describeTerm(rule, display, byTagAlone) : `Every book in the library tagged “${display}.”`,
+      ...(metaTitle ? { metaTitle } : {}),
+      metaDescription,
       // A page fed by the record has no tag rule that reproduces it; its
       // members are bookIds.
       ...(g.term ? {} : { matchBy: { tag: sourceTags } }),

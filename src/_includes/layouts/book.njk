@@ -3,12 +3,18 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ book.title }} by {{ book.author_full_name }} | Hudson Street Library</title>
+    {%- set bookTitle = (book.title or '') | trim -%}
+    {%- set bookAuthor = (book.author_full_name or '') | trim -%}
+    {%- set sameAuthorTitle = bookAuthor and (bookTitle | lower == bookAuthor | lower) -%}
+    <title>{% if bookAuthor and not sameAuthorTitle %}{{ bookTitle }} by {{ bookAuthor }}{% else %}{{ bookTitle }}{% if book.publication_year %} ({{ book.publication_year }}){% endif %}{% endif %} | Hudson Street Library</title>
     {% include "components/canonical.njk" %}
     {% if book.description %}
 <meta name="description" content="{{ book.description | stripHtml | truncate(155) | escape }}">
     {% else %}
-<meta name="description" content="{{ book.title }} by {{ book.author_full_name }}. Published by {{ book.publisher }}{% if book.publication_year %} in {{ book.publication_year }}{% endif %}. From the Hudson Street Library collection.">
+    {%- set descLead = bookTitle if (not bookAuthor or sameAuthorTitle) else (bookTitle + ' by ' + bookAuthor) -%}
+    {%- set pubClause -%}{% if book.publisher and book.publication_year %} Published by {{ book.publisher }} ({{ book.publication_year }}).{% elif book.publisher %} Published by {{ book.publisher }}.{% elif book.publication_year %} Published in {{ book.publication_year }}.{% endif %}{%- endset -%}
+    {%- set formatClause -%}{% if book.classification %} {{ book.classification }}{% if book.page_count %}, {{ book.page_count }} pages{% endif %}.{% elif book.binding %} {{ book.binding }}{% if book.page_count %}, {{ book.page_count }} pages{% endif %}.{% endif %}{%- endset -%}
+<meta name="description" content="{{ (descLead + '.' + pubClause + formatClause + ' From the Hudson Street Library collection.') | truncate(155) | escape }}">
     {% endif %}
     <link rel="stylesheet" href="/assets/css/tailwind.css">
     <link rel="stylesheet" href="/assets/css/design-system.css">

@@ -3,7 +3,7 @@
     was being shipped unrendered. title/description are only set by the static
     collection pages, so fall back to the config the paginated ones carry. -#}
 {%- set schemaName = title or collectionConfig.title -%}
-{%- set schemaDescription = description or collectionConfig.description -%}
+{%- set schemaDescription = metaDescription or description or collectionConfig.metaDescription or collectionConfig.description -%}
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
