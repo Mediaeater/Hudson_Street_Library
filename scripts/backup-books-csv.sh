@@ -19,11 +19,9 @@
 #   ./scripts/backup-books-csv.sh --no-git   # copies only, no commit
 #
 # --no-git is what the scheduled LaunchAgent uses. Unattended, the git step
-# would commit whatever mid-edit state a CSV happens to be in, and it uses
-# --no-verify, which skips the pre-commit hook that validates CSV structure.
-# That is the one gate protecting against a structural break, so the scheduled
-# run does not touch git. Git snapshots still happen on every push, via the
-# "Backup catalogue CSVs" GitHub Actions workflow.
+# would commit whatever mid-edit state a CSV happens to be in. Git snapshots
+# still happen on every push, via the "Backup catalogue CSVs" GitHub Actions
+# workflow.
 #
 # Scheduled by: ~/Library/LaunchAgents/com.hudsonstreetlibrary.backup.plist
 # Log:          logs/backup.log
@@ -163,11 +161,11 @@ Deletions: -$DELETIONS lines
 
 This is an automatic backup commit created by backup-books-csv.sh"
 
-        if git commit -m "$COMMIT_MSG" --no-verify -- "$CATALOG_DIR" 2>/dev/null; then
+        if git commit -m "$COMMIT_MSG" -- "$CATALOG_DIR"; then
             success "Git backup commit created"
             log "To push to remote: git push origin main"
         else
-            warning "Git commit failed (may need to push manually)"
+            warning "Git commit failed (pre-commit hook rejected or manual action needed)"
         fi
     else
         warning "Not in a git repository, skipping git backup"

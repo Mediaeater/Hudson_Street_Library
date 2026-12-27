@@ -26,7 +26,10 @@ Anything but 0 means: open the file and look.
 """
 
 import argparse
+import os
 import sys
+import tempfile
+from pathlib import Path
 
 try:
     from PIL import Image, ImageChops
@@ -49,6 +52,9 @@ def autocrop(path, out_path, pad, threshold, quality, force):
     """Crop one image. Returns one of the EXIT_* codes."""
     im = Image.open(path).convert("RGB")
     w, h = im.size
+    if w < 3 or h < 3:
+        print(f"refused: {path}: image too small to sample corners ({w}x{h}); left unchanged.")
+        return EXIT_REFUSED
 
     # Background colour = average of the four corners.
     corners = [im.getpixel((1, 1)), im.getpixel((w - 2, 1)),
@@ -102,7 +108,18 @@ def autocrop(path, out_path, pad, threshold, quality, force):
             problems.append(f"a shadow or soft edge remains on the {', '.join(soft)}")
 
     cropped = im.crop((left, top, right, bottom))
-    cropped.save(out_path, "JPEG", quality=quality)
+    out_parent = Path(out_path).parent
+    out_parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=out_parent, suffix=".jpg", delete=False) as tmp:
+            tmp_path = tmp.name
+        cropped.save(tmp_path, "JPEG", quality=quality)
+        os.replace(tmp_path, out_path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None and os.path.exists(tmp_path):
+            os.unlink(tmp_path)
     print(f"cropped: {path} {w}x{h} -> {cropped.size[0]}x{cropped.size[1]} "
           f"(bg={bg}, pad={pad_px}px) -> {out_path}")
     if problems:
@@ -127,8 +144,8 @@ def main():
     elif args.overwrite:
         out = args.input
     else:
-        base = args.input.rsplit(".", 1)
-        out = base[0] + "_cropped." + (base[1] if len(base) > 1 else "jpg")
+        p = Path(args.input)
+        out = str(p.with_name(f"{p.stem}_cropped.jpg"))
 
     try:
         status = autocrop(args.input, out, args.pad, args.threshold, args.quality, args.force)

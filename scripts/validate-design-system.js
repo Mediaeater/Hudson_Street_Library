@@ -61,9 +61,7 @@ const ALLOWED = new Set([...Object.keys(BRAND), ...Object.keys(SEMANTIC)]);
 // Pages that legitimately do not load tailwind.css. Adding to this list should
 // be a conscious act: anything here is invisible to every @layer base rule.
 const NO_TAILWIND_OK = new Set([
-  'browse-gallery-demo/index.html',
   'design-system/index.html',
-  'discover.html',
   'books/collections/queer/Louis-Fratino-Satura/index.html',
   'books/collections/queer/Paul_Thek-Peter_Hujar-Stay_Away_From_Nothing/index.html',
   'books/collections/queer/Vince_Aletti-Physique/index.html',

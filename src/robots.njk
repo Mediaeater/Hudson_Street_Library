@@ -7,8 +7,13 @@ Allow: /
 # Search pages render client-side from a query string; every variant
 # canonicalises to the bare URL, so crawling them only spends budget.
 Disallow: /aggregate-view/?
+Disallow: /search/?
 Disallow: /static-demo/?
-# Catalogue exports (CSV/JSON) behind the CMS and API pages; data, not pages.
+# Catalogue exports advertised by the RFC 9727 API catalog remain crawlable;
+# other internal CMS data files stay out of the crawl.
+Allow: /cms/data/books.csv
+Allow: /cms/data/catalog.csv
+Allow: /cms/data/libraryCollections.json
 Disallow: /cms/data/
 
 Sitemap: {{ site.url }}/sitemap.xml

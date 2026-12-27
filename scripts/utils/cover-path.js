@@ -29,7 +29,17 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..', '..');
 const SRC = path.join(ROOT, 'src');
+const RESOLVED_SRC = path.resolve(SRC);
 const PLACEHOLDER = '/assets/images/placeholder-book.svg';
+
+// Per-root memoization cache for the repo's src/ tree, eliminating redundant
+// fs.statSync calls across Eleventy templates. Temp dirs used by tests bypass
+// the cache so on-disk mutations between assertions never read stale results.
+const statCache = new Map();
+
+function clearCoverCache() {
+    statCache.clear();
+}
 
 /**
  * A CSV cell counts as set only if it holds something other than the strings
@@ -128,8 +138,27 @@ function coverFileExists(url, srcDir = SRC) {
     if (!isSet(url)) return false;
     const raw = String(url).trim();
     if (!raw.startsWith('/')) return false;
-    const file = path.resolve(srcDir, `.${path.posix.normalize(raw)}`);
-    if (!file.startsWith(srcDir + path.sep)) return false;
+    const root = path.resolve(srcDir);
+    const file = path.resolve(root, `.${path.posix.normalize(raw)}`);
+    if (!file.startsWith(root + path.sep)) return false;
+
+    if (root === RESOLVED_SRC) {
+        let rootCache = statCache.get(root);
+        if (rootCache && rootCache.has(file)) return rootCache.get(file);
+        let exists = false;
+        try {
+            exists = fs.statSync(file).isFile();
+        } catch {
+            exists = false;
+        }
+        if (!rootCache) {
+            rootCache = new Map();
+            statCache.set(root, rootCache);
+        }
+        rootCache.set(file, exists);
+        return exists;
+    }
+
     try {
         return fs.statSync(file).isFile();
     } catch {
@@ -148,7 +177,7 @@ function coverFileExists(url, srcDir = SRC) {
 function existingCoverPath(book, options = {}) {
     if (!book) return '';
     const srcDir = options.srcDir || SRC;
-    if (!isPlaceholder(book.image_url) && coverFileExists(book.image_url, srcDir)) return book.image_url;
+    if (!isPlaceholder(book.image_url) && coverFileExists(book.image_url, srcDir)) return String(book.image_url).trim();
     const derived = derivedCoverPath(book);
     return coverFileExists(derived, srcDir) ? derived : '';
 }
@@ -183,6 +212,7 @@ module.exports = {
     isPlaceholder,
     resolveCoverPath,
     coverFileExists,
+    clearCoverCache,
     existingCoverPath,
     coverSrc,
     hasCover,

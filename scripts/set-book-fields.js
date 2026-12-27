@@ -23,6 +23,7 @@ const path = require('path');
 const { parse } = require('csv-parse/sync');
 const { stringify } = require('csv-stringify/sync');
 const { fileForIdentifier, DATA_DIR } = require('./utils/catalog');
+const CSVHandler = require('./utils/csv-handler');
 
 const FORBIDDEN = { price: 'the price field is always empty', id: 'ids are assigned by the ingest and fixed by wing block' };
 
@@ -35,7 +36,7 @@ class SetFieldsError extends Error {
 
 function normalizeValue(column, value) {
     if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-    if (typeof value === 'string') return value;
+    if (typeof value === 'string') return CSVHandler.sanitizeCSVField(value);
     throw new SetFieldsError(`${column}: value must be a string or number, got ${value === null ? 'null' : typeof value}`);
 }
 
@@ -92,6 +93,7 @@ function setBookFields(id, fields, options = {}) {
     }
 
     if (changed.length && !options.dryRun) {
+        CSVHandler.createBackup(located.file, { allowedDir: dataDir });
         const out = render();
         const tmp = `${located.file}.tmp-${process.pid}`;
         fs.writeFileSync(tmp, out);

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Search-free book lookup. Hits indexes that answer a plain HTTP GET, so it costs
 // ZERO WebSearch calls — the 200/session cap is what has stalled every wave so far.
-//   usage: node plans/stub-fill/lookup.js "Mizutani Hanon"
-//          node plans/stub-fill/lookup.js --isbn 9784865872941
+//   usage: node scripts/lookup-book.js "Mizutani Hanon"
+//          node scripts/lookup-book.js --isbn 9784865872941
 // Rungs, in order of yield for art/photo books:
 //   1. AbeBooks keyword search — emits schema.org JSON-LD (name, isbn13, publisher,
 //      author, format, cover image). Best single source for anything with an ISBN.
@@ -17,7 +17,7 @@ const SHOPS=['www.photobookstore.co.uk','mackbooks.co.uk','twelve-books.com','lo
 const args=process.argv.slice(2);
 const isbnMode=args[0]==='--isbn';
 const q=(isbnMode?args.slice(1):args).join(' ').trim();
-if(!q){console.error('usage: lookup.js "author title" | lookup.js --isbn 9784865872941');process.exit(1);}
+if(!q){console.error('usage: node scripts/lookup-book.js "author title" | node scripts/lookup-book.js --isbn 9784865872941');process.exit(1);}
 const get=async(url,json)=>{try{
   const r=await fetch(url,{headers:{'User-Agent':UA,'Accept':json?'application/json':'text/html'},signal:AbortSignal.timeout(25000)});
   if(!r.ok)return {err:`HTTP ${r.status}`};

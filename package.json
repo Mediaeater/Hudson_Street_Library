@@ -8,7 +8,7 @@
     "watch:css": "tailwindcss -i src/assets/css/input.css -o _site/assets/css/tailwind.css --watch",
     "clean": "rm -rf _site",
     "deploy:check": "./scripts/check-deployment.sh",
-    "test": "npm run test:csv && npm run test:design -- --source && mocha",
+    "test": "npm run test:csv && npm run test:design -- --source && mocha \"test/**/*.js\" --exclude \"test/helpers/**/*.js\" --exclude \"test/setup.js\"",
     "test:csv": "node scripts/validate-csv-robust.js",
     "covers:report": "node scripts/covers/report.js",
     "covers:attach": "node scripts/covers/attach.js",
@@ -19,13 +19,13 @@
     "test:integration": "mocha test/integration/**/*.js",
     "test:watch": "mocha --watch",
     "test:verbose": "mocha --reporter tap",
-    "test:coverage": "nyc mocha",
-    "test:coverage:report": "nyc report --reporter=text-lcov > coverage/lcov.info",
+    "test:coverage": "nyc mocha \"test/**/*.js\" --exclude \"test/helpers/**/*.js\" --exclude \"test/setup.js\"",
+    "test:coverage:report": "mkdir -p coverage && nyc report --reporter=text-lcov > coverage/lcov.info",
     "test:coverage:html": "nyc mocha && open coverage/index.html",
     "add": "node scripts/add-book-from-text.js --interactive",
     "add:file": "node scripts/add-book-from-text.js --file",
     "cleanup": "npm run cleanup:logs && npm run cleanup:temp && npm run cleanup:build",
-    "cleanup:logs": "find . -name '*.log' -not -path './node_modules/*' -not -path './_site/*' -not -path './logs/*' -delete",
+    "cleanup:logs": "find . -maxdepth 3 -name '*.log' -not -path './.git/*' -not -path './node_modules/*' -not -path './_site/*' -not -path './logs/*' -not -path './cms/*' -delete",
     "cleanup:temp": "rm -rf temp-processing incoming-images",
     "cleanup:build": "rm -rf _site",
     "prebuild": "npm run cleanup",
@@ -43,32 +43,27 @@
   },
   "homepage": "https://github.com/Mediaeater/Hudson_Street_Library#readme",
   "description": "",
+  "engines": {
+    "node": ">=22"
+  },
   "devDependencies": {
     "@11ty/eleventy": "^3.1.8",
     "@tailwindcss/cli": "^4.3.5",
-    "@tailwindcss/postcss": "^4.3.5",
     "axios": "^1.22.0",
     "chai": "^6.3.0",
     "concurrently": "^10.1.0",
     "csv-parse": "^7.0.3",
     "csv-stringify": "^6.9.0",
     "fast-xml-parser": "^5.12.1",
-    "glob": "^15.0.5",
     "mocha": "^12.0.3",
     "node-cache": "^5.1.2",
     "nyc": "^18.0.0",
-    "postcss": "^8.5.35",
     "sharp": "^0.35.6",
     "slugify": "^1.6.9",
     "tailwindcss": "^4.3.5"
   },
   "overrides": {
-    "glob": "$glob",
+    "glob": "^14.0.6",
     "minimatch": "^11.0.8"
-  },
-  "allowScripts": {
-    "fsevents@2.3.3": true,
-    "sharp@0.35.6": true,
-    "@parcel/watcher": false
   }
 }

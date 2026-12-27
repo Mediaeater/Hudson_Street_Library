@@ -115,10 +115,11 @@ function calculateRetryDelay(retryCount, baseDelay = 1000) {
 
 class BookResearchClient {
   constructor(options = {}) {
-    // Cache with 24-hour TTL
+    // Cache with 24-hour TTL (default checkperiod: 0 so CLI scripts exit cleanly)
     this.cache = new NodeCache({
       stdTTL: options.cacheTTL || 86400,
-      checkperiod: 600
+      checkperiod: options.checkperiod ?? 0,
+      maxKeys: options.maxKeys || 1000
     });
 
     // Rate limiter: 2 requests per second default
@@ -139,7 +140,7 @@ class BookResearchClient {
       },
       headers: {
         'User-Agent': options.userAgent ||
-          'HudsonStreetLibraryBot/1.0 (+https://hudsonstreetlibrary.com; research@example.com)'
+          'HudsonStreetLibraryBot/1.0 (+https://hudsonstreetlibrary.com; info@hudsonstreetlibrary.com)'
       }
     });
 
@@ -148,6 +149,15 @@ class BookResearchClient {
       ignoreAttributes: false,
       attributeNamePrefix: '@_'
     });
+  }
+
+  /**
+   * Release cache timers/resources cleanly when finished.
+   */
+  close() {
+    if (this.cache) {
+      this.cache.close();
+    }
   }
 
   /**
@@ -246,7 +256,7 @@ class BookResearchClient {
    * Search LOC by ISBN
    */
   async searchLOCByISBN(isbn) {
-    const cleanISBN = isbn.replace(/[^0-9X]/g, '');
+    const cleanISBN = sanitizeISBN(isbn).toUpperCase();
     const query = `(srw.bn="${cleanISBN}")`;
     return this.searchLOC(query);
   }
@@ -267,7 +277,7 @@ class BookResearchClient {
    * Note: For production, get OCLC WSkey for official API access
    */
   async searchWorldCat(isbn) {
-    const cleanISBN = isbn.replace(/[^0-9X]/g, '');
+    const cleanISBN = sanitizeISBN(isbn).toUpperCase();
     const searchUrl = `https://www.worldcat.org/isbn/${cleanISBN}`;
 
     try {
@@ -287,10 +297,10 @@ class BookResearchClient {
   }
 
   /**
-   * Search Google Books API
+   * Search Google Books API by ISBN
    */
   async searchGoogleBooks(isbn) {
-    const cleanISBN = sanitizeISBN(isbn);
+    const cleanISBN = sanitizeISBN(isbn).toUpperCase();
     const apiUrl = `https://www.googleapis.com/books/v1/volumes?q=isbn:${encodeURIComponent(cleanISBN)}`;
 
     try {
@@ -316,11 +326,61 @@ class BookResearchClient {
           categories: book.categories,
           imageLinks: book.imageLinks,
           language: book.language,
-          isbn: isbn
+          isbn: cleanISBN
         }
       };
     } catch (error) {
       console.log(`  ⚠️  Google Books search failed: ${error.message}`);
+      return { found: false, source: 'google_books', error: error.message };
+    }
+  }
+
+  /**
+   * Search Google Books API by title and optional author
+   */
+  async searchGoogleBooksByTitle(title, author = '') {
+    const cleanTitle = String(title || '').trim();
+    const cleanAuthor = String(author || '').trim();
+    if (!cleanTitle && !cleanAuthor) {
+      return { found: false, source: 'google_books', error: 'No title or author provided' };
+    }
+
+    const parts = [];
+    if (cleanTitle) parts.push(`intitle:"${cleanTitle}"`);
+    if (cleanAuthor) parts.push(`inauthor:"${cleanAuthor}"`);
+    const apiUrl = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(parts.join(' '))}`;
+
+    try {
+      const data = await this.fetch(apiUrl);
+
+      if (!data.items || data.items.length === 0) {
+        return { found: false, source: 'google_books' };
+      }
+
+      const book = data.items[0].volumeInfo;
+      const identifiers = Array.isArray(book.industryIdentifiers) ? book.industryIdentifiers : [];
+      const isbn13 = identifiers.find(id => id.type === 'ISBN_13')?.identifier;
+      const isbn10 = identifiers.find(id => id.type === 'ISBN_10')?.identifier;
+
+      return {
+        found: true,
+        source: 'google_books',
+        metadata: {
+          title: book.title,
+          subtitle: book.subtitle,
+          authors: book.authors,
+          publisher: book.publisher,
+          publishedDate: book.publishedDate,
+          description: book.description,
+          pageCount: book.pageCount,
+          categories: book.categories,
+          imageLinks: book.imageLinks,
+          language: book.language,
+          isbn: isbn13 || isbn10 || undefined
+        }
+      };
+    } catch (error) {
+      console.log(`  ⚠️  Google Books title search failed: ${error.message}`);
       return { found: false, source: 'google_books', error: error.message };
     }
   }
@@ -464,9 +524,34 @@ class BookResearchClient {
   }
 
   /**
+   * Check whether a Buffer starts with JPEG, PNG, or WebP magic bytes.
+   */
+  _isSupportedImageBuffer(buf) {
+    if (!Buffer.isBuffer(buf) || buf.length < 12) return false;
+    // JPEG: FF D8 FF
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (
+      buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+      buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+    ) {
+      return true;
+    }
+    // WebP: RIFF....WEBP
+    if (
+      buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+      buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * Download image from URL
    */
   async downloadImage(imageUrl, outputPath, options = {}) {
+    let tmpPath = null;
     try {
       const validatedUrl = validateResearchURL(imageUrl);
       if (typeof outputPath !== 'string' || !outputPath || outputPath.includes('\0')) {
@@ -484,17 +569,28 @@ class BookResearchClient {
         responseType: 'arraybuffer'
       });
 
+      const buffer = Buffer.from(response.data);
+      if (!this._isSupportedImageBuffer(buffer)) {
+        throw new Error('Downloaded content is not a valid JPEG, PNG, or WebP image');
+      }
+
       // Ensure directory exists
       const dir = path.dirname(resolvedOutput);
       if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
       }
 
-      fs.writeFileSync(resolvedOutput, response.data);
+      tmpPath = `${resolvedOutput}.tmp-${process.pid}-${Date.now()}`;
+      fs.writeFileSync(tmpPath, buffer);
+      fs.renameSync(tmpPath, resolvedOutput);
+      tmpPath = null;
       console.log(`  ✓ Image saved to ${resolvedOutput}`);
 
       return { success: true, path: resolvedOutput };
     } catch (error) {
+      if (tmpPath) {
+        try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+      }
       console.log(`  ⚠️  Image download failed: ${error.message}`);
       return { success: false, error: error.message };
     }
@@ -526,7 +622,7 @@ class BookResearchClient {
     } else if (title) {
       bibSearches.push(
         this.searchLOCByTitle(title, author).then(r => ({ type: 'loc', data: r })),
-        this.searchGoogleBooks(title).then(r => ({ type: 'google', data: r }))
+        this.searchGoogleBooksByTitle(title, author).then(r => ({ type: 'google', data: r }))
       );
     }
 

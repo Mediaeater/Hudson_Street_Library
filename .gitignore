@@ -46,6 +46,8 @@ credentials.json
 !*example*key*
 *token*
 !*example*token*
+# Research provenance archive is intentionally tracked even when book titles contain those words
+!research-archive/**
 # Cover images are never secrets; book titles contain these words (Secret Images, Bat-Manga: The Secret History...)
 !src/assets/images/**/*.jpg
 !src/assets/images/**/*.JPG
@@ -70,9 +72,10 @@ config.prod.json
 # Skill eval/benchmark artifacts (dev-only, not part of the skill)
 .claude/skills/*/results.tsv
 
-# Python bytecode (scripts/stationery/ is a Python pipeline)
+# Python bytecode & test cache (scripts/stationery/ is a Python pipeline)
 __pycache__/
 *.pyc
+.pytest_cache/
 
 # Node modules
 node_modules/
@@ -230,7 +233,7 @@ temp_covers/
 cms/
 
 src/_data/books.csv.backup-*
-tag-analysis/
+/tag-analysis/
 
 # Git worktrees
 .worktrees/
@@ -239,8 +242,8 @@ src/_data/books_backup_*.csv
 # New ones go to src/_data/backups/writes/ (covered by backups/ above).
 src/_data/catalog_*_backup_*.csv
 
-# Archived/WIP pages (not ready for deployment)
-src/discover.html
-
 # Resized-image cache (scripts/utils/web-images.js)
 .image-cache/
+
+# Local quarantine for archived/removed files (revisit or delete safely)
+/.quarantine/

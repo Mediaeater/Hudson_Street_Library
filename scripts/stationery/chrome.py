@@ -16,7 +16,7 @@ fd 4), so no websocket client and no browser-automation package is needed.
 
 The browser is the installed Chrome; set CHROME= to use another binary.
 """
-import base64, json, os, shutil, subprocess, sys, tempfile, time
+import base64, fcntl, json, os, select, shutil, subprocess, sys, tempfile, time
 
 CANDIDATES = [
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -44,8 +44,10 @@ class Page:
         from_chrome_r, from_chrome_w = os.pipe()
 
         def wire():                       # in the child: the protocol lives on fds 3 and 4
-            a, b = os.dup(to_chrome_r), os.dup(from_chrome_w)   # clear of 3 and 4 first
+            a = fcntl.fcntl(to_chrome_r, fcntl.F_DUPFD, 5)
+            b = fcntl.fcntl(from_chrome_w, fcntl.F_DUPFD, 5)
             os.dup2(a, 3); os.dup2(b, 4)
+            os.close(a); os.close(b)
 
         self._proc = subprocess.Popen(
             [find_chrome(), "--headless=new", "--remote-debugging-pipe",
@@ -77,9 +79,13 @@ class Page:
 
     # -- protocol ---------------------------------------------------------------
     def _read(self):
-        deadline = time.time() + self.timeout
+        deadline = time.monotonic() + self.timeout
         while b"\0" not in self._buf:
-            if time.time() > deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Chrome did not answer")
+            ready, _, _ = select.select([self._r], [], [], remaining)
+            if not ready:
                 raise TimeoutError("Chrome did not answer")
             chunk = os.read(self._r, 1 << 16)
             if not chunk:

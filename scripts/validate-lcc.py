@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """
-Validate Library of Congress Classification (LCC) format in the art wing (catalog/art.csv).
+Validate Library of Congress Classification (LCC) format across all catalogue wings
+declared in src/_data/wings.json (or a single CSV file passed on the command line).
 
 LCC format patterns:
 - Starts with 1-3 capital letters (A-Z)
 - Followed by numbers (1-9999)
 - Optional: decimal point and more numbers
-- Optional: cutter number (space + capital letter + numbers)
-- Optional: year at end
+- Optional: cutter number(s) (with or without leading space/dot, optional lowercase suffix)
+- Optional: year at end (optional lowercase suffix)
 """
 
 import csv
+import json
 import re
 import sys
 from pathlib import Path
@@ -35,21 +37,24 @@ class LCCStats(NamedTuple):
 
 
 # LCC pattern breakdown:
-# ^[A-Z]{1,3}             - Start with 1-3 capital letters (class)
-# \d+                     - Followed by one or more digits (subclass number)
-# (?:\.\d+)?              - Optional decimal point and digits (for decimal classification)
-# (?:\.[A-Z]\d+)?         - Optional dot + letter + digits (cutter number format 1)
-# (?:\s+[A-Z]\d+)*        - Zero or more space + letter + digits (cutter number format 2)
-# (?:\s+\d{4})?           - Optional year (4 digits)
-# $                       - End of string
+# ^[A-Z]{1,3}                     - Start with 1-3 capital letters (class)
+# \d+                             - Followed by one or more digits (subclass number)
+# (?:\.\d+)?                      - Optional decimal point and digits (for decimal classification)
+# (?:\s*\.[A-Z]\d+[a-z]?(?:[A-Z]\d+[a-z]?)*)* - Zero or more dot-prefixed cutters (with optional space before dot, lowercase suffix, or chained cutter)
+# (?:\s+[A-Z]\d+[a-z]?)*          - Zero or more space-separated cutters (with optional lowercase suffix)
+# (?:\s+\d{4}[a-z]?)?             - Optional year (4 digits, optional lowercase suffix)
+# $                               - End of string
 #
 # Examples:
-#   HT168.N5 M47 2021  -> HT + 168 + .N5 + M47 + 2021
-#   ND237.Y87 A4 2006  -> ND + 237 + .Y87 + A4 + 2006
-#   Z1003.5.U5         -> Z + 1003.5 + .U5
-#   PS3                -> PS + 3
+#   TR653 .B679 2011       -> TR + 653 + ' .B679' + ' 2011'
+#   N6537.K78 A4x 2014     -> N + 6537 + '.K78' + ' A4x' + ' 2014'
+#   ND237.L815A4 2019      -> ND + 237 + '.L815A4' + ' 2019'
+#   TR679.5 .J33 2003      -> TR + 679.5 + ' .J33' + ' 2003'
+#   HT168.N5 M47 2021      -> HT + 168 + '.N5' + ' M47' + ' 2021'
+#   Z1003.5.U5             -> Z + 1003.5 + '.U5'
+#   PS3                    -> PS + 3
 LCC_PATTERN = re.compile(
-    r'^[A-Z]{1,3}\d+(?:\.\d+)?(?:\.[A-Z]\d+)?(?:\s+[A-Z]\d+)*(?:\s+\d{4})?$'
+    r'^[A-Z]{1,3}\d+(?:\.\d+)?(?:\s*\.[A-Z]\d+[a-z]?(?:[A-Z]\d+[a-z]?)*)*(?:\s+[A-Z]\d+[a-z]?)*(?:\s+\d{4}[a-z]?)?$'
 )
 
 
@@ -75,7 +80,7 @@ def validate_lcc(lcc_value: str) -> tuple[bool, str]:
     if not re.match(r'^[A-Z]', lcc_clean):
         return False, "Must start with capital letter(s)"
 
-    if not re.match(r'^[A-Z]{1,3}', lcc_clean):
+    if re.match(r'^[A-Z]{4,}', lcc_clean):
         return False, "Must start with 1-3 capital letters"
 
     if not re.match(r'^[A-Z]{1,3}\d', lcc_clean):
@@ -86,10 +91,10 @@ def validate_lcc(lcc_value: str) -> tuple[bool, str]:
 
 def validate_books_csv(csv_path: Path) -> tuple[list[LCCValidationResult], LCCStats]:
     """
-    Read books.csv and validate LCC field (column 25, 0-indexed).
+    Read a catalogue CSV and validate its 'lcc' column by header name.
 
     Args:
-        csv_path: Path to books.csv file
+        csv_path: Path to catalogue CSV file
 
     Returns:
         Tuple of (list of validation results, statistics)
@@ -102,24 +107,28 @@ def validate_books_csv(csv_path: Path) -> tuple[list[LCCValidationResult], LCCSt
 
     with open(csv_path, 'r', encoding='utf-8') as f:
         reader = csv.reader(f)
-        header = next(reader)
-
-        # Verify we have the right column
-        if len(header) <= 25:
-            print(f"Error: CSV has only {len(header)} columns, expected at least 26")
+        header = next(reader, None)
+        if not header:
+            print(f"Error: CSV file is empty: {csv_path}")
             sys.exit(1)
 
-        if header[25] != 'lcc':
-            print(f"Warning: Column 25 is '{header[25]}', expected 'lcc'")
+        try:
+            id_idx = header.index('id')
+            lcc_idx = header.index('lcc')
+        except ValueError as exc:
+            print(f"Error: Required column missing in {csv_path}: {exc}")
+            sys.exit(1)
+
+        min_cols = max(id_idx, lcc_idx) + 1
 
         for row in reader:
             total_entries += 1
 
-            if len(row) <= 25:
+            if len(row) < min_cols:
                 continue
 
-            book_id = row[0]
-            lcc_value = row[25]
+            book_id = row[id_idx]
+            lcc_value = row[lcc_idx]
 
             if lcc_value and lcc_value.strip():
                 entries_with_lcc += 1
@@ -195,23 +204,51 @@ def print_report(results: list[LCCValidationResult], stats: LCCStats) -> None:
 
 def main() -> None:
     """Main entry point."""
-    # Determine path to the art wing's CSV
     script_dir = Path(__file__).parent
     project_root = script_dir.parent
-    csv_path = project_root / 'src' / '_data' / 'catalog' / 'art.csv'
 
-    if not csv_path.exists():
-        print(f"Error: Could not find catalog/art.csv at {csv_path}")
-        sys.exit(1)
+    if len(sys.argv) > 1:
+        csv_paths = [Path(sys.argv[1])]
+    else:
+        wings_path = project_root / 'src' / '_data' / 'wings.json'
+        if not wings_path.exists():
+            print(f"Error: Could not find wings.json at {wings_path}")
+            sys.exit(1)
+        wings = json.loads(wings_path.read_text(encoding='utf-8'))
+        csv_paths = [project_root / 'src' / '_data' / w['file'] for w in wings]
 
-    print(f"Validating LCC entries in: {csv_path}")
+    all_results: list[LCCValidationResult] = []
+    total_entries = 0
+    entries_with_lcc = 0
+    valid_lcc = 0
+    invalid_lcc = 0
+    entries_without_lcc = 0
+
+    for csv_path in csv_paths:
+        if not csv_path.exists():
+            print(f"Error: Could not find CSV at {csv_path}")
+            sys.exit(1)
+        print(f"Validating LCC entries in: {csv_path}")
+        results, stats = validate_books_csv(csv_path)
+        all_results.extend(results)
+        total_entries += stats.total_entries
+        entries_with_lcc += stats.entries_with_lcc
+        valid_lcc += stats.valid_lcc
+        invalid_lcc += stats.invalid_lcc
+        entries_without_lcc += stats.entries_without_lcc
+
     print()
-
-    results, stats = validate_books_csv(csv_path)
-    print_report(results, stats)
+    combined_stats = LCCStats(
+        total_entries=total_entries,
+        entries_with_lcc=entries_with_lcc,
+        valid_lcc=valid_lcc,
+        invalid_lcc=invalid_lcc,
+        entries_without_lcc=entries_without_lcc,
+    )
+    print_report(all_results, combined_stats)
 
     # Exit with error code if there are invalid entries
-    if stats.invalid_lcc > 0:
+    if combined_stats.invalid_lcc > 0:
         sys.exit(1)
 
 

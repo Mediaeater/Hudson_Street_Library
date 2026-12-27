@@ -311,7 +311,7 @@ eleventyComputed:
             {% endif %}
             <div class="wing-count">{{ wingPage.itemCount | commafy }} catalogued {% if wingPage.itemCount == 1 %}item{% else %}items{% endif %}</div>
             <div>
-                <a href="/static-demo/?collection={{ wingPage.slug }}" class="wing-search">Search {{ wingPage.name }}</a>
+                <a href="/search/?collection={{ wingPage.slug }}" class="wing-search">Search {{ wingPage.name }}</a>
             </div>
         </div>
 
@@ -352,8 +352,8 @@ eleventyComputed:
                 {% for book in recent %}
                     <a href="/books/{{ book.author_last | slugify }}_{{ book.title | slugify }}_{{ book.id }}/" class="wing-book">
                         <div class="wing-book-cover">
-                            {% if book.image_url %}
-                                <img src="{{ book.image_url }}" alt="{{ book.title }}" loading="lazy">
+                            {% if book | hasCover %}
+                                <img src="{{ book | generateCoverPath }}" alt="{{ book.title }}" loading="lazy" decoding="async">
                             {% else %}
                                 <span class="no-cover">No cover</span>
                             {% endif %}

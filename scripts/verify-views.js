@@ -16,14 +16,23 @@
 
 const fs = require('fs');
 const path = require('path');
-const CSVHandler = require('./utils/csv-handler.js');
+const { loadCatalogSync } = require('./utils/catalog');
+const { parseAccessionDate } = require('../.eleventy.js');
 
 // The build to check: an argument, SITE_DIR, or the repo's _site.
 const SITE = path.resolve(process.argv[2] || process.env.SITE_DIR || path.join(__dirname, '..', '_site'));
 const BACKFILL_DAYS = 7; // must match recentlyCatalogued filter in .eleventy.js
+const VIEW_LIMIT = 120;  // must match recentlyAdded(120) / recentlyCatalogued(120) in templates
+const RECENTLY_ADDED_WINGS = new Set(['art', 'ephemera']);
+const RECENTLY_CATALOGUED_WING = 'art';
 
-function parseDate(s) {
-  return s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(s) : null;
+// Exclusions mirrored from src/collections/recently_added.html
+function isExcludedFromRecentlyAdded(book) {
+  return (
+    book.publisher === 'BUTT Publications' ||
+    book.author_last === 'Ethridge' ||
+    String(book.id) === '1859'
+  );
 }
 
 // Per-book markers in the built HTML. The card link slug is primary, but
@@ -55,20 +64,63 @@ const onPage = (html, book) => markers(book).some(m => html.includes(m));
   const cat = fs.readFileSync(catPath, 'utf8');
   const added = fs.readFileSync(addedPath, 'utf8');
 
-  const { data: books } = await CSVHandler.readBooks();
+  const books = loadCatalogSync().data;
+
+  // Expected top-120 sets matching recently_added.html (art + ephemera) and
+  // recently_catalogued.html (art) after .eleventy.js filter logic.
+  const expectedAdded = books
+    .filter(b => RECENTLY_ADDED_WINGS.has(b.collection))
+    .map(b => {
+      const a = parseAccessionDate(b.accession_no);
+      const c = parseAccessionDate(b.cataloged_date);
+      let displayDate = a;
+      if (a && c) {
+        const days = Math.abs((c - a) / 86400000);
+        displayDate = days < BACKFILL_DAYS ? c : null;
+      }
+      return { book: b, parsedDate: displayDate };
+    })
+    .filter(x => x.parsedDate !== null)
+    .sort((a, b) => {
+      const af = a.book.featured === 'true' || a.book.featured === true;
+      const bf = b.book.featured === 'true' || b.book.featured === true;
+      if (af && !bf) return -1;
+      if (!af && bf) return 1;
+      return (b.parsedDate - a.parsedDate) || ((parseInt(b.book.id, 10) || 0) - (parseInt(a.book.id, 10) || 0));
+    })
+    .slice(0, VIEW_LIMIT)
+    .map(x => x.book)
+    .filter(b => !isExcludedFromRecentlyAdded(b));
+
+  const expectedCatalogued = books
+    .filter(b => b.collection === RECENTLY_CATALOGUED_WING)
+    .map(b => {
+      const a = parseAccessionDate(b.accession_no);
+      const c = parseAccessionDate(b.cataloged_date);
+      if (!c) return null;
+      if (a && Math.abs((c - a) / 86400000) < BACKFILL_DAYS) return null;
+      return { book: b, parsedDate: c };
+    })
+    .filter(Boolean)
+    .sort((a, b) => (b.parsedDate - a.parsedDate) || ((parseInt(b.book.id, 10) || 0) - (parseInt(a.book.id, 10) || 0)))
+    .slice(0, VIEW_LIMIT)
+    .map(x => x.book);
 
   console.log('View membership (accession vs catalogued dates):');
+  for (const b of expectedCatalogued) {
+    if (!onPage(cat, b)) fail(`${b.id} "${b.title}" should be on Catalogued (top ${VIEW_LIMIT}) but isn't`);
+  }
+  for (const b of expectedAdded) {
+    if (!onPage(added, b)) fail(`${b.id} "${b.title}" should be on Recently Added (top ${VIEW_LIMIT}) but isn't`);
+  }
   for (const b of books) {
-    const a = parseDate(b.accession_no);
-    const c = parseDate(b.cataloged_date);
+    const a = parseAccessionDate(b.accession_no);
+    const c = parseAccessionDate(b.cataloged_date);
     if (!a || !c) continue; // legacy rows without both dates: skip
     const days = Math.abs((c - a) / 86400000);
     const isBackfill = days >= BACKFILL_DAYS;
-    const onCat = onPage(cat, b);
-    const onAdded = onPage(added, b);
-    if (isBackfill && !onCat) fail(`${b.id} "${b.title}" should be on Catalogued but isn't`);
-    if (isBackfill && onAdded) fail(`${b.id} "${b.title}" is backfill but shows on Recently Added`);
-    if (!isBackfill && onCat) fail(`${b.id} "${b.title}" is a new acquisition but shows on Catalogued`);
+    if (isBackfill && onPage(added, b)) fail(`${b.id} "${b.title}" is backfill but shows on Recently Added`);
+    if (!isBackfill && onPage(cat, b)) fail(`${b.id} "${b.title}" is a new acquisition but shows on Catalogued`);
   }
 
   console.log('Cover files (exists + plausible image):');
@@ -121,7 +173,6 @@ const onPage = (html, book) => markers(book).some(m => html.includes(m));
   // from the built page: the index already promises it, the template might not.
   console.log('Tag links on book pages land on a page that lists the book:');
   const { tagUrl } = require('./utils/collections-index');
-  const { loadCatalogSync } = require('./utils/catalog');
   const htmlByUrl = new Map();
   const htmlOf = url => {
     if (!htmlByUrl.has(url)) {
@@ -129,7 +180,7 @@ const onPage = (html, book) => markers(book).some(m => html.includes(m));
     }
     return htmlByUrl.get(url);
   };
-  for (const book of loadCatalogSync().data) {
+  for (const book of books) {
     for (const tag of (book.tags || '').split(',').map(t => t.trim()).filter(Boolean)) {
       const url = tagUrl(tag, book);
       if (!url) continue;

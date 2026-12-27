@@ -11,8 +11,13 @@
  * calls are made.
  */
 
-const { describe, it, beforeEach } = require('mocha');
+const { describe, it, beforeEach, afterEach } = require('mocha');
 const assert = require('assert');
+const { EventEmitter } = require('events');
+const fs = require('fs');
+const https = require('https');
+const os = require('os');
+const path = require('path');
 const { validateURL, ALLOWED_HOSTS, BookAPIClient } = require('../../scripts/utils/book-api-client');
 
 // ---------------------------------------------------------------------------
@@ -185,122 +190,211 @@ describe('ALLOWED_HOSTS configuration', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 3. _httpRequest -- timeout and size controls
+// 3. _httpRequest -- timeout and size controls (in-process stubbed https.request)
 // ---------------------------------------------------------------------------
 describe('_httpRequest timeout and size enforcement', () => {
+    let originalRequest;
     let client;
 
     beforeEach(() => {
+        originalRequest = https.request;
         client = new BookAPIClient({
             request: {
-                timeout: 500, // 500 ms for fast test failure
+                timeout: 100,
                 userAgent: 'SecurityTest/1.0'
             }
         });
+    });
+
+    afterEach(() => {
+        https.request = originalRequest;
     });
 
     it('should expose a _httpRequest method', () => {
         assert.strictEqual(typeof client._httpRequest, 'function');
     });
 
-    it('should reject on connection timeout for unreachable hosts', async () => {
-        // 192.0.2.1 is TEST-NET-1 (RFC 5737) -- guaranteed unroutable, so
-        // the connection timer should fire. We use a very short timeout.
-        const client2 = new BookAPIClient({
-            request: { timeout: 200, userAgent: 'SecurityTest/1.0' }
+    it('should reject on connection timeout when server never responds', async () => {
+        let destroyed = false;
+        https.request = () => {
+            const req = new EventEmitter();
+            req.end = () => {};
+            req.destroy = () => { destroyed = true; };
+            return req;
+        };
+
+        const fastClient = new BookAPIClient({
+            request: { timeout: 50, userAgent: 'SecurityTest/1.0' }
         });
 
-        try {
-            await client2._httpRequest('https://192.0.2.1/never');
-            assert.fail('Should have thrown');
-        } catch (err) {
-            // Accept either "Connection timeout" from our timer or a
-            // lower-level socket error -- both are acceptable outcomes that
-            // prove the request did not hang forever.
-            assert.ok(
-                err.message.includes('timeout') ||
-                err.message.includes('ETIMEDOUT') ||
-                err.message.includes('ENETUNREACH') ||
-                err.message.includes('EHOSTUNREACH') ||
-                err.message.includes('EPERM'),
-                `Unexpected error: ${err.message}`
-            );
-        }
-    }).timeout(5000);
+        await assert.rejects(
+            () => fastClient._httpRequest('https://openlibrary.org/slow'),
+            /Connection timeout/
+        );
+        assert.strictEqual(destroyed, true, 'Request socket should be destroyed on timeout');
+    });
+
+    it('should reject responses exceeding the 10 MB size cap', async () => {
+        let destroyed = false;
+        https.request = (_url, _opts, cb) => {
+            const req = new EventEmitter();
+            req.destroy = () => { destroyed = true; };
+            req.end = () => {
+                const res = new EventEmitter();
+                res.statusCode = 200;
+                res.statusMessage = 'OK';
+                res.resume = () => {};
+                res.destroy = () => {};
+                process.nextTick(() => {
+                    cb(res);
+                    const oneMb = Buffer.alloc(1024 * 1024, 0x41);
+                    for (let i = 0; i < 11 && !destroyed; i++) {
+                        res.emit('data', oneMb);
+                    }
+                });
+            };
+            return req;
+        };
+
+        await assert.rejects(
+            () => client._httpRequest('https://openlibrary.org/huge'),
+            /Response too large \(>10 MB\)/
+        );
+        assert.strictEqual(destroyed, true, 'Request should be destroyed once size cap is exceeded');
+    });
 });
 
 // ---------------------------------------------------------------------------
-// 4. _downloadFile -- URL validation and redirect limits
+// 4. _downloadFile -- URL validation, redirect limits, and temp file cleanup
 // ---------------------------------------------------------------------------
 describe('_downloadFile SSRF and redirect protection', () => {
+    let originalGet;
     let client;
+    let tmpDir;
+
+    function mockResponse(statusCode, headers = {}) {
+        const res = new EventEmitter();
+        res.statusCode = statusCode;
+        res.headers = headers;
+        res.resume = () => {};
+        res.destroy = () => {};
+        return res;
+    }
 
     beforeEach(() => {
-        client = new BookAPIClient();
+        originalGet = https.get;
+        client = new BookAPIClient({ request: { maxRedirects: 3 } });
+        tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'api-sec-'));
+    });
+
+    afterEach(() => {
+        https.get = originalGet;
+        fs.rmSync(tmpDir, { recursive: true, force: true });
     });
 
     it('should reject downloads from non-whitelisted hosts', async () => {
-        try {
-            await client._downloadFile('https://evil.com/malware.jpg', '/tmp/test.jpg');
-            assert.fail('Should have thrown');
-        } catch (err) {
-            assert.ok(err.message.includes('SSRF blocked'), `Unexpected: ${err.message}`);
-            assert.ok(err.message.includes('Host not allowed'), `Unexpected: ${err.message}`);
-        }
+        const dest = path.join(tmpDir, 'blocked.jpg');
+        await assert.rejects(
+            () => client._downloadFile('https://evil.com/malware.jpg', dest),
+            (err) => {
+                assert.ok(err.message.includes('SSRF blocked'), `Unexpected: ${err.message}`);
+                assert.ok(err.message.includes('Host not allowed'), `Unexpected: ${err.message}`);
+                return true;
+            }
+        );
+        assert.strictEqual(fs.existsSync(dest), false, 'Should not create file when SSRF gate rejects');
     });
 
     it('should reject downloads over plain HTTP', async () => {
-        try {
-            await client._downloadFile('http://www.googleapis.com/image.jpg', '/tmp/test.jpg');
-            assert.fail('Should have thrown');
-        } catch (err) {
-            assert.ok(err.message.includes('SSRF blocked'), `Unexpected: ${err.message}`);
-            assert.ok(err.message.includes('HTTPS'), `Unexpected: ${err.message}`);
-        }
+        const dest = path.join(tmpDir, 'http.jpg');
+        await assert.rejects(
+            () => client._downloadFile('http://www.googleapis.com/image.jpg', dest),
+            /SSRF blocked:.*HTTPS/
+        );
+        assert.strictEqual(fs.existsSync(dest), false);
     });
 
     it('should reject downloads targeting localhost', async () => {
-        try {
-            await client._downloadFile('https://localhost:8080/secret', '/tmp/test.jpg');
-            assert.fail('Should have thrown');
-        } catch (err) {
-            assert.ok(err.message.includes('SSRF blocked'), `Unexpected: ${err.message}`);
-        }
+        const dest = path.join(tmpDir, 'localhost.jpg');
+        await assert.rejects(
+            () => client._downloadFile('https://localhost:8080/secret', dest),
+            /SSRF blocked/
+        );
+        assert.strictEqual(fs.existsSync(dest), false);
     });
 
     it('should reject downloads targeting cloud metadata endpoint', async () => {
-        try {
-            await client._downloadFile('https://169.254.169.254/latest/meta-data/', '/tmp/test.jpg');
-            assert.fail('Should have thrown');
-        } catch (err) {
-            assert.ok(err.message.includes('SSRF blocked'), `Unexpected: ${err.message}`);
-        }
+        const dest = path.join(tmpDir, 'metadata.jpg');
+        await assert.rejects(
+            () => client._downloadFile('https://169.254.169.254/latest/meta-data/', dest),
+            /SSRF blocked/
+        );
+        assert.strictEqual(fs.existsSync(dest), false);
     });
 
-    it('should enforce a maximum redirect count', async () => {
-        // Call _downloadFile with a _redirectCount already at the limit.
-        // The URL itself is valid, so the SSRF gate passes, but the
-        // redirect count should cause immediate rejection on the next
-        // redirect. We simulate this by passing an already-maxed counter.
-        const maxRedirects = client.config.request.maxRedirects || 5;
+    it('should enforce a maximum redirect count without live network calls', async () => {
+        let hops = 0;
+        https.get = (_url, _opts, cb) => {
+            hops++;
+            const req = new EventEmitter();
+            req.destroy = () => {};
+            const res = mockResponse(302, {
+                location: `https://covers.openlibrary.org/b/isbn/hop-${hops}.jpg`
+            });
+            process.nextTick(() => cb(res));
+            return req;
+        };
 
-        try {
-            // Use a valid URL so the SSRF check passes, but an artificially
-            // high redirect count to trigger the guard.
-            await client._downloadFile(
+        const dest = path.join(tmpDir, 'redirect-loop.jpg');
+        await assert.rejects(
+            () => client._downloadFile('https://covers.openlibrary.org/b/isbn/123-L.jpg', dest),
+            /Too many redirects \(>3\)/
+        );
+        assert.strictEqual(hops, 4, 'Should stop after initial request + 3 allowed redirects');
+        assert.deepStrictEqual(fs.readdirSync(tmpDir), [], 'No temp files should remain after failed redirects');
+    });
+
+    it('should block redirects to non-whitelisted hosts', async () => {
+        https.get = (_url, _opts, cb) => {
+            const req = new EventEmitter();
+            req.destroy = () => {};
+            const res = mockResponse(302, { location: 'https://evil.com/payload.jpg' });
+            process.nextTick(() => cb(res));
+            return req;
+        };
+
+        const dest = path.join(tmpDir, 'unsafe-redirect.jpg');
+        await assert.rejects(
+            () => client._downloadFile('https://covers.openlibrary.org/b/isbn/123-L.jpg', dest),
+            /Unsafe redirect blocked/
+        );
+        assert.deepStrictEqual(fs.readdirSync(tmpDir), []);
+    });
+
+    it('should clean up temp download files when download fails', async () => {
+        https.get = (_url, _opts, cb) => {
+            const req = new EventEmitter();
+            req.destroy = () => {};
+            const res = mockResponse(500);
+            process.nextTick(() => cb(res));
+            return req;
+        };
+
+        const filename = 'failed_cover.jpg';
+        await assert.rejects(
+            () => client.downloadImage(
                 'https://covers.openlibrary.org/b/isbn/123-L.jpg',
-                '/tmp/test.jpg',
-                maxRedirects
-            );
-            // This will actually try to connect -- which is fine; the test
-            // verifies that the redirect counter is threaded through. We
-            // don't need the download to succeed.
-        } catch (err) {
-            // Either a network error (expected in test) or the redirect
-            // limit message -- both prove the parameter is passed through.
-            assert.ok(err.message, 'Expected an error message');
-        }
-    }).timeout(20000);
+                { title: 'Test', author_last: 'Author', isbn_asin: '1234567890' },
+                { outputDir: tmpDir, filename, overwrite: true }
+            ),
+            /Download failed: HTTP 500/
+        );
+        assert.deepStrictEqual(
+            fs.readdirSync(tmpDir),
+            [],
+            'No partial or temporary download files should remain in tmpDir'
+        );
+    });
 });
 
 // ---------------------------------------------------------------------------

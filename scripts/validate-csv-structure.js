@@ -23,7 +23,17 @@ function checkFile(csvPath) {
   const lines = csvContent.split('\n');
   console.log(`Total lines: ${lines.length}`);
 
-  const header = parse(lines[0], { columns: false })[0];
+  if (lines.length === 0 || !csvContent.trim()) {
+    console.log('✗ File is empty (missing header row)\n');
+    return true;
+  }
+
+  const parsedHeader = parse(lines[0], { columns: false });
+  const header = parsedHeader && parsedHeader[0];
+  if (!header || header.length === 0) {
+    console.log('✗ Could not parse header row\n');
+    return true;
+  }
   const expectedColumns = header.length;
   console.log(`Expected columns: ${expectedColumns}${expectedColumns === EXPECTED_COLUMNS ? '' : `  ⚠ schema is ${EXPECTED_COLUMNS}`}\n`);
 
@@ -70,7 +80,7 @@ function checkFile(csvPath) {
     console.log('1. Fix quoted fields containing commas');
     console.log(`2. Ensure all rows have exactly ${EXPECTED_COLUMNS} columns`);
     console.log('3. Check for newlines within fields');
-    console.log('4. Run: node scripts/fix-csv-issues.js (if available)\n');
+    console.log('4. Run: node scripts/fix-csv-formatting.js <input.csv> <output.csv>\n');
   } else {
     console.log('✅ No structural issues found!\n');
   }

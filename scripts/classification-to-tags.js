@@ -15,10 +15,11 @@
 
 const fs = require('fs');
 const path = require('path');
+const readline = require('readline/promises');
 const csv = require('csv-parse/sync');
 const { stringify } = require('csv-stringify/sync');
-
-const BOOKS_CSV = path.join(__dirname, '../src/_data/catalog/art.csv');
+const CSVHandler = require('./utils/csv-handler');
+const { resolveWing, wingFile } = require('./utils/catalog');
 
 /**
  * Parse classification string and convert to tags
@@ -89,15 +90,36 @@ function simplifyTags(tags) {
 }
 
 /**
+ * Parse CLI args: optional --wing <slug> (defaults to 'art')
+ */
+function parseArgs(argv) {
+  let wingSlug = 'art';
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--wing') {
+      if (!argv[i + 1]) {
+        throw new Error('--wing requires a wing slug');
+      }
+      wingSlug = argv[++i];
+    }
+  }
+  return { wingSlug };
+}
+
+/**
  * Main function
  */
 async function main() {
+  const { wingSlug } = parseArgs(process.argv.slice(2));
+  const wing = resolveWing(wingSlug);
+  const targetCsv = wingFile(wing);
+  const displayPath = path.relative(process.cwd(), targetCsv);
+
   console.log('Classification → Tags Mapper');
   console.log('================================\n');
 
-  // Read books.csv
-  console.log('Reading books.csv...');
-  const csvContent = fs.readFileSync(BOOKS_CSV, 'utf-8');
+  // Read wing CSV
+  console.log(`Reading ${displayPath}...`);
+  const csvContent = fs.readFileSync(targetCsv, 'utf-8');
   const books = csv.parse(csvContent, {
     columns: true,
     skip_empty_lines: true
@@ -123,19 +145,19 @@ async function main() {
   let processedCount = 0;
   const preview = [];
 
-  booksToTag.forEach((book, index) => {
+  booksToTag.forEach((book) => {
     const tags = classificationToTags(book.classification);
     const simplified = simplifyTags(tags);
 
     if (simplified.length > 0) {
-      book.tags = simplified.join(', ');
+      book.tags = CSVHandler.sanitizeCSVField(simplified.join(', '));
       processedCount++;
 
       // Preview first 10
       if (preview.length < 10) {
         preview.push({
           id: book.id,
-          title: book.title.substring(0, 50),
+          title: (book.title || '').substring(0, 50),
           classification: book.classification,
           tags: book.tags
         });
@@ -154,32 +176,52 @@ async function main() {
   });
 
   // Ask for confirmation
-  const readline = require('readline');
   const rl = readline.createInterface({
     input: process.stdin,
     output: process.stdout
   });
 
-  rl.question(`\nUpdate ${processedCount} books in books.csv? (yes/no): `, (answer) => {
-    if (answer.toLowerCase() === 'yes' || answer.toLowerCase() === 'y') {
-      // Create backup
-      const backup = BOOKS_CSV + '.backup-' + Date.now();
-      fs.copyFileSync(BOOKS_CSV, backup);
-      console.log(`\nBackup created: ${path.basename(backup)}`);
-
-      // Write updated CSV
-      const output = stringify(books, {
-        header: true,
-        quoted: true
-      });
-      fs.writeFileSync(BOOKS_CSV, output);
-      console.log(`Updated books.csv with ${processedCount} new tags`);
-      console.log('\n✅ Done!');
-    } else {
-      console.log('\nAborted. No changes made.');
-    }
+  let answer = '';
+  try {
+    answer = await rl.question(`\nUpdate ${processedCount} books in ${displayPath}? (yes/no): `);
+  } finally {
     rl.close();
-  });
+  }
+
+  const normalizedAnswer = answer.trim().toLowerCase();
+  if (normalizedAnswer === 'yes' || normalizedAnswer === 'y') {
+    // Create backup via CSVHandler (lands in src/_data/backups/writes/, not catalog/)
+    const backup = CSVHandler.createBackup(targetCsv);
+    console.log(`\nBackup created: ${path.relative(process.cwd(), backup)}`);
+
+    // Neutralize formula prefixes on all string fields before writing
+    const safeBooks = books.map(row => {
+      const out = {};
+      for (const [k, v] of Object.entries(row)) {
+        out[k] = typeof v === 'string' ? CSVHandler.sanitizeCSVField(v) : v;
+      }
+      return out;
+    });
+
+    // Write updated CSV atomically using canonical quoting (quoted_empty: false)
+    const output = stringify(safeBooks, {
+      header: true,
+      quoted: true,
+      quoted_empty: false
+    });
+    const tmpPath = `${targetCsv}.tmp-${process.pid}-${Date.now()}`;
+    try {
+      fs.writeFileSync(tmpPath, output);
+      fs.renameSync(tmpPath, targetCsv);
+    } catch (writeErr) {
+      try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+      throw writeErr;
+    }
+    console.log(`Updated ${displayPath} with ${processedCount} new tags`);
+    console.log('\n✅ Done!');
+  } else {
+    console.log('\nAborted. No changes made.');
+  }
 }
 
 // Run if called directly

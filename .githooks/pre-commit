@@ -1,6 +1,25 @@
 #!/bin/sh
 # Pre-commit hook to validate the catalogue before commit
 
+# Abort if any staged catalogue or template file also has unstaged working-tree
+# edits, so validators always inspect the exact copy being committed.
+STAGED_VALIDATED=$(git diff --cached --name-only | grep -E '^(src/_data/(catalog/[^/]+\.csv|wings\.json)|.*\.(css|njk|html))$' || true)
+if [ -n "$STAGED_VALIDATED" ]; then
+  UNSTAGED_FILES=$(git diff --name-only || true)
+  PARTIALLY_STAGED=$(printf '%s\n' "$STAGED_VALIDATED" | while IFS= read -r f; do
+    if printf '%s\n' "$UNSTAGED_FILES" | grep -Fxq "$f"; then
+      printf '  %s\n' "$f"
+    fi
+  done)
+  if [ -n "$PARTIALLY_STAGED" ]; then
+    echo "❌ Partially staged catalogue/template file(s) detected:"
+    printf '%s\n' "$PARTIALLY_STAGED"
+    echo "   Validators read the working tree, which differs from what is staged."
+    echo "   Stage all edits (git add <file>) or stash unstaged edits (git stash --keep-index) before committing."
+    exit 1
+  fi
+fi
+
 # Check if any catalogue file (src/_data/catalog/*.csv) or the wing
 # registry is being committed. The validator checks every file plus the
 # cross-file rules (37 columns, unique ids, id blocks).
@@ -16,10 +35,9 @@ if git diff --cached --name-only | grep -qE '^src/_data/(catalog/[^/]+\.csv|wing
     echo "   The CSV has structural errors that must be fixed before committing."
     echo ""
     echo "To fix:"
-    echo "  1. Run: node scripts/fix-csv-formatting.js src/_data/catalog/<wing>.csv /tmp/<wing>_fixed.csv"
-    echo "  2. Check the fixed copy: node scripts/validate-csv-structure.js /tmp/<wing>_fixed.csv"
-    echo "  3. If valid: cp /tmp/<wing>_fixed.csv src/_data/catalog/<wing>.csv"
-    echo "  4. Try committing again"
+    echo "  1. Fix the reported row/column issues in src/_data/catalog/<wing>.csv"
+    echo "  2. Re-run: node scripts/validate-csv-robust.js"
+    echo "  3. Stage the updated CSV (git add src/_data/catalog/<wing>.csv) and retry committing"
     echo ""
     exit 1
   fi
@@ -61,7 +79,8 @@ fi
 if ! gitleaks git --pre-commit --staged --redact --no-banner; then
   echo ""
   echo "❌ Secret scan failed! A potential secret was found in staged changes."
-  echo "   Review the finding above. If it's a false positive, add it to .gitleaksignore."
+  echo "   Remove the secret before committing. If it is a confirmed false positive,"
+  echo "   create a .gitleaksignore file with the fingerprint reported above (or add a # gitleaks:allow comment)."
   exit 1
 fi
 echo "✅ No secrets detected"

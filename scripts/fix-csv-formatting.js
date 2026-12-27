@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-const fs = require('fs');
+const path = require('path');
 const CSVHandler = require('./utils/csv-handler');
 
 async function fixCsvFormatting(inputFile, outputFile) {
@@ -10,7 +10,7 @@ async function fixCsvFormatting(inputFile, outputFile) {
     // Read the CSV file using enhanced handler (which already handles these issues)
     const csvResult = await CSVHandler.read(inputFile);
     const records = csvResult.data;
-    
+
     console.log(`📊 Parsed ${records.length} records`);
     console.log(`📈 Stats: ${csvResult.stats.validRows} valid, ${csvResult.stats.correctedRows} corrected, ${csvResult.stats.invalidRows} invalid`);
 
@@ -23,9 +23,13 @@ async function fixCsvFormatting(inputFile, outputFile) {
 
     // Records are already cleaned and validated by the enhanced handler
     const fixedRecords = records;
-    
+
+    // Allow backups in the output file's directory (or parent data dir if writing into catalog/)
+    const outDir = path.dirname(path.resolve(outputFile));
+    const allowedDir = path.basename(outDir) === 'catalog' ? path.dirname(outDir) : outDir;
+
     // Write the fixed CSV using enhanced handler
-    const writeResult = await CSVHandler.write(outputFile, fixedRecords);
+    const writeResult = await CSVHandler.write(outputFile, fixedRecords, { allowedDir });
 
     if (!writeResult.success) {
       throw new Error(`Failed to write fixed CSV: ${writeResult.errors.join(', ')}`);
@@ -34,12 +38,12 @@ async function fixCsvFormatting(inputFile, outputFile) {
     if (writeResult.backup) {
       console.log(`💾 Created backup: ${writeResult.backup}`);
     }
-    
+
     console.log(`✅ Fixed CSV written to ${outputFile}`);
     console.log(`📈 Total records: ${fixedRecords.length}`);
-    
+
     return fixedRecords.length;
-    
+
   } catch (error) {
     console.error(`❌ Error fixing CSV: ${error.message}`);
     throw error;
@@ -48,10 +52,17 @@ async function fixCsvFormatting(inputFile, outputFile) {
 
 // Run if called directly
 if (require.main === module) {
-  const inputFile = process.argv[2] || 'src/_data/HSL-CLEAN.csv';
-  const outputFile = process.argv[3] || 'src/_data/catalog/art.csv';
+  const inputFile = process.argv[2];
+  const outputFile = process.argv[3];
 
-  fixCsvFormatting(inputFile, outputFile).catch(console.error);
+  if (!inputFile || !outputFile) {
+    console.error('Usage: node scripts/fix-csv-formatting.js <input.csv> <output.csv>');
+    process.exit(1);
+  }
+
+  fixCsvFormatting(inputFile, outputFile).catch(() => {
+    process.exit(1);
+  });
 }
 
 module.exports = { fixCsvFormatting };

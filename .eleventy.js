@@ -3,11 +3,12 @@ const fs = require("fs");
 const path = require("path");
 const slugify = require("slugify");
 const { loadCatalog, writeMergedCsv, writeCatalogIndexCsv, writeBooksJson, loadWings, clearCatalogCache } = require("./scripts/utils/catalog");
-const { coverSrc, hasCover, existingCoverPath } = require("./scripts/utils/cover-path");
+const { coverSrc, hasCover, existingCoverPath, clearCoverCache } = require("./scripts/utils/cover-path");
 const { resetIndex, tagUrl, recordLinks } = require("./scripts/utils/collections-index");
 const { FACETS } = require("./scripts/utils/tag-vocabulary");
 const { verifiedRowDates } = require("./scripts/utils/row-dates");
 const { shrinkImages } = require("./scripts/utils/web-images");
+const { sanitizeHtml, safeUrl, escapeHtml } = require("./scripts/utils/html-sanitize");
 
 // --- Parse accession date to sortable format ---
 // SECURITY: Hardened against ReDoS (OWASP: Input Validation)
@@ -35,59 +36,162 @@ function parseAccessionDate(dateStr) {
   }
 
   // Handle YYYY-MM-DD format (most common in this dataset)
+  // Noon UTC ensures UTC and local-timezone builds produce identical daysDiff
+  // and calendar year/month/day readings across all common offsets.
   if (/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) {
     const [year, month, day] = cleaned.split('-').map(Number);
     if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
       return null;
     }
-    return new Date(Date.UTC(year, month - 1, day));
+    const d = new Date(Date.UTC(year, month - 1, day, 12));
+    if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) {
+      return null;
+    }
+    return d;
   }
 
   // Handle year-only: "2025", "1998", etc.
   if (/^(19|20)\d{2}$/.test(cleaned)) {
     const year = parseInt(cleaned, 10);
     if (year >= 1900 && year <= 2100) {
-      return new Date(Date.UTC(year, 0, 1));
+      return new Date(Date.UTC(year, 0, 1, 12));
     }
     return null;
   }
 
   // Handle "Month Day, Year" (e.g., "October 29, 2025")
-  if (/^[A-Za-z]+ \d{1,2}, \d{4}$/.test(cleaned)) {
+  const mdy = cleaned.match(/^([A-Za-z]+) (\d{1,2}), (\d{4})$/);
+  if (mdy) {
     // Validate month name explicitly -- V8 Date is too lenient with partial matches
-    const monthWord = cleaned.split(' ')[0].toLowerCase();
-    if (!VALID_MONTHS.includes(monthWord)) {
+    const monthIndex = VALID_MONTHS.indexOf(mdy[1].toLowerCase());
+    if (monthIndex === -1) {
       return null;
     }
-    const parsed = new Date(cleaned);
-    if (!isNaN(parsed.getTime())) {
-      const year = parsed.getFullYear();
-      if (year >= 1900 && year <= 2100) {
-        return parsed;
-      }
+    const day = parseInt(mdy[2], 10);
+    const year = parseInt(mdy[3], 10);
+    if (year < 1900 || year > 2100 || day < 1 || day > 31) {
+      return null;
     }
-    return null;
+    const d = new Date(Date.UTC(year, monthIndex, day, 12));
+    if (d.getUTCFullYear() !== year || d.getUTCMonth() !== monthIndex || d.getUTCDate() !== day) {
+      return null;
+    }
+    return d;
   }
 
   // Handle "Month Year" (e.g., "December 2024")
-  if (/^[A-Za-z]+ \d{4}$/.test(cleaned)) {
+  const my = cleaned.match(/^([A-Za-z]+) (\d{4})$/);
+  if (my) {
     // Validate month name explicitly
-    const monthWord = cleaned.split(' ')[0].toLowerCase();
-    if (!VALID_MONTHS.includes(monthWord)) {
+    const monthIndex = VALID_MONTHS.indexOf(my[1].toLowerCase());
+    if (monthIndex === -1) {
       return null;
     }
-    const parsed = new Date(cleaned);
-    if (!isNaN(parsed.getTime())) {
-      const year = parsed.getFullYear();
-      if (year >= 1900 && year <= 2100) {
-        return parsed;
-      }
+    const year = parseInt(my[2], 10);
+    if (year < 1900 || year > 2100) {
+      return null;
     }
-    return null;
+    return new Date(Date.UTC(year, monthIndex, 1, 12));
   }
 
   // No fallback to arbitrary Date.parse -- reject unrecognized formats
   return null;
+}
+
+function formatAccessionDate(dateStr) {
+  if (!dateStr) return '';
+
+  // If already in readable format, return as-is
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return dateStr;
+  }
+
+  // Format YYYY-MM-DD to "Month DD, YYYY"
+  // Parse as UTC to avoid timezone issues and reject calendar rollovers
+  const [year, month, day] = dateStr.split('-').map(Number);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return dateStr;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    isNaN(date.getTime()) ||
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return dateStr;
+  }
+
+  const options = { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' };
+  return date.toLocaleDateString('en-US', options);
+}
+
+const HTML_ENTITIES = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
+  mdash: '—', ndash: '–', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', hellip: '…',
+};
+
+function stripHtml(text) {
+  if (!text) return '';
+  return String(text)
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (m, ent) => {
+      if (ent[0] === '#') {
+        const code = ent[1].toLowerCase() === 'x' ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
+        return Number.isInteger(code) && code >= 0 && code <= 0x10FFFF ? String.fromCodePoint(code) : m;
+      }
+      return HTML_ENTITIES[ent.toLowerCase()] ?? m;
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatDescription(description, maxLength = 300) {
+  if (!description) return '';
+
+  // Strip any existing HTML tags and decode entities
+  let cleaned = String(description)
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .trim();
+
+  // Truncate if too long
+  let content = cleaned;
+  let wasTruncated = false;
+
+  if (content.length > maxLength) {
+    // Find last complete sentence or word boundary before maxLength
+    content = content.substring(0, maxLength);
+    const lastPeriod = content.lastIndexOf('.');
+    const lastSpace = content.lastIndexOf(' ');
+
+    if (lastPeriod > maxLength * 0.7) {
+      content = content.substring(0, lastPeriod + 1);
+    } else if (lastSpace > 0) {
+      content = content.substring(0, lastSpace);
+    }
+
+    wasTruncated = true;
+  }
+
+  // Convert paragraph breaks to HTML
+  // Replace double line breaks with separate paragraphs
+  const paragraphs = content
+    .split(/\n\n+/)
+    .map(para => para.trim())
+    .filter(para => para.length > 0);
+
+  // Add ellipsis if truncated (to last paragraph)
+  if (wasTruncated && paragraphs.length > 0) {
+    paragraphs[paragraphs.length - 1] += '...';
+  }
+
+  // Escape HTML before wrapping each paragraph so piping to `| safe` cannot inject raw HTML
+  return paragraphs
+    .map(para => `<p>${escapeHtml(para)}</p>`)
+    .join('');
 }
 
 module.exports = function(eleventyConfig) {
@@ -98,12 +202,26 @@ module.exports = function(eleventyConfig) {
   // What is missing: node scripts/covers/report.js
   // Add one:         node scripts/covers/attach.js <id> <file-or-url>
 
+  let WINGS = [];
+  let DEFAULT_WING = '';
+  function refreshWings() {
+    WINGS = loadWings();
+    DEFAULT_WING = WINGS.find(w => w.isDefault).slug;
+  }
+  refreshWings();
+
   // The collections index is memoised for the length of one build. Drop it
   // before each build so --serve sees catalogue and config edits.
   eleventyConfig.on("eleventy.before", () => {
     resetIndex();
     clearCatalogCache();
+    clearCoverCache();
+    refreshWings();
   });
+
+  // --- HTML & URL sanitization filters ---
+  eleventyConfig.addFilter("sanitizeHtml", html => sanitizeHtml(html));
+  eleventyConfig.addFilter("safeUrl", url => safeUrl(url));
 
   // Disable reserved data property checking to allow custom collections
   eleventyConfig.setFreezeReservedData(false);
@@ -235,7 +353,6 @@ module.exports = function(eleventyConfig) {
   // an art page (the default wing), which is what keeps the existing site
   // unchanged. Surfaces that are deliberately global (search, sitemaps, the
   // JSON API, item-page generation) simply don't call it.
-  const DEFAULT_WING = loadWings().find(w => w.isDefault).slug;
   const wingSliceCache = new WeakMap();
   eleventyConfig.addFilter("inWing", function(books, slug) {
     if (!Array.isArray(books)) return [];
@@ -382,7 +499,6 @@ module.exports = function(eleventyConfig) {
   eleventyConfig.addFilter("facetLabel", id => (FACETS.find(f => f.id === id) || {}).label || '');
   // nonDefaultWing: the wing object for a slug, or null for the default wing,
   // whose collections sit under /collection-explore.html rather than a landing page.
-  const WINGS = loadWings();
   eleventyConfig.addFilter("nonDefaultWing", slug => WINGS.find(w => w.slug === slug && !w.isDefault) || null);
 
   // --- Filter: the collection page a book's tag links to, '' when none lists the book ---
@@ -494,8 +610,8 @@ module.exports = function(eleventyConfig) {
       if (aFeatured && !bFeatured) return -1;
       if (!aFeatured && bFeatured) return 1;
 
-      // Within same featured status, sort by date
-      return b.parsedDate - a.parsedDate;
+      // Within same featured status, sort by date, then id descending
+      return (b.parsedDate - a.parsedDate) || ((parseInt(b.id, 10) || 0) - (parseInt(a.id, 10) || 0));
     });
 
     // Return limited or all
@@ -572,23 +688,7 @@ module.exports = function(eleventyConfig) {
   });
 
   // --- Format accession date for display ---
-  eleventyConfig.addFilter("formatAccessionDate", function(dateStr) {
-    if (!dateStr) return '';
-
-    // If already in readable format, return as-is
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-      return dateStr;
-    }
-
-    // Format YYYY-MM-DD to "Month DD, YYYY"
-    // Parse as UTC to avoid timezone issues
-    const parts = dateStr.split('-');
-    const date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
-    if (isNaN(date.getTime())) return dateStr;
-
-    const options = { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' };
-    return date.toLocaleDateString('en-US', options);
-  });
+  eleventyConfig.addFilter("formatAccessionDate", formatAccessionDate);
 
   // --- Remove trailing slash from URLs ---
   eleventyConfig.addFilter("removeTrailingSlash", function(url) {
@@ -624,24 +724,7 @@ module.exports = function(eleventyConfig) {
   // Catalogue descriptions are HTML (<p class="mt-6">, <em>); any text-only
   // surface must strip tags and decode HTML entities BEFORE truncating so
   // markup and entities never print literally in JSON-LD or snippets.
-  const HTML_ENTITIES = {
-    amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
-    mdash: '—', ndash: '–', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', hellip: '…',
-  };
-  eleventyConfig.addFilter("stripHtml", function(text) {
-    if (!text) return '';
-    return String(text)
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (m, ent) => {
-        if (ent[0] === '#') {
-          const code = ent[1].toLowerCase() === 'x' ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
-          return Number.isFinite(code) ? String.fromCodePoint(code) : m;
-        }
-        return HTML_ENTITIES[ent.toLowerCase()] ?? m;
-      })
-      .replace(/\s+/g, ' ')
-      .trim();
-  });
+  eleventyConfig.addFilter("stripHtml", stripHtml);
 
   // --- Safe JSON string literal for <script type="application/ld+json"> ---
   // Produces a quoted JSON string with `"`, `\`, and control chars properly
@@ -652,55 +735,7 @@ module.exports = function(eleventyConfig) {
   });
 
   // --- Format and truncate descriptions with paragraph support ---
-  eleventyConfig.addFilter("formatDescription", function(description, maxLength = 300) {
-    if (!description) return '';
-
-    // Strip any existing HTML tags and decode entities
-    let cleaned = description
-      .replace(/<[^>]+>/g, '')
-      .replace(/&nbsp;/g, ' ')
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"')
-      .trim();
-
-    // Truncate if too long
-    let content = cleaned;
-    let wasTruncated = false;
-
-    if (content.length > maxLength) {
-      // Find last complete sentence or word boundary before maxLength
-      content = content.substring(0, maxLength);
-      const lastPeriod = content.lastIndexOf('.');
-      const lastSpace = content.lastIndexOf(' ');
-
-      if (lastPeriod > maxLength * 0.7) {
-        content = content.substring(0, lastPeriod + 1);
-      } else if (lastSpace > 0) {
-        content = content.substring(0, lastSpace);
-      }
-
-      wasTruncated = true;
-    }
-
-    // Convert paragraph breaks to HTML
-    // Replace double line breaks with separate paragraphs
-    const paragraphs = content
-      .split(/\n\n+/)
-      .map(para => para.trim())
-      .filter(para => para.length > 0);
-
-    // Add ellipsis if truncated (to last paragraph)
-    if (wasTruncated && paragraphs.length > 0) {
-      paragraphs[paragraphs.length - 1] += '...';
-    }
-
-    // Wrap each paragraph
-    return paragraphs
-      .map(para => `<p>${para}</p>`)
-      .join('');
-  });
+  eleventyConfig.addFilter("formatDescription", formatDescription);
 
   // --- Brand-guide plates ---
   // The identity guidelines live as design-canvas artboards in
@@ -804,6 +839,9 @@ module.exports = function(eleventyConfig) {
   // by the brandPlate shortcode and should not build as standalone pages.
   eleventyConfig.ignores.add("src/identity/brand-guide/**");
   eleventyConfig.ignores.add("src/**/README.md");
+  // Demo / WIP pages that should not be published to _site/
+  eleventyConfig.ignores.add("src/browse-gallery-demo.html");
+  eleventyConfig.ignores.add("src/discover.html");
 
   // --- Define Input/Output Directories ---
   return {
@@ -823,3 +861,6 @@ module.exports = function(eleventyConfig) {
 
 // Export internal functions for testing
 module.exports.parseAccessionDate = parseAccessionDate;
+module.exports.formatAccessionDate = formatAccessionDate;
+module.exports.stripHtml = stripHtml;
+module.exports.formatDescription = formatDescription;

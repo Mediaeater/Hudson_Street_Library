@@ -11,7 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const { loadCatalogSync, loadWings } = require('./catalog');
 const { buildTagCollectionsByWing, newestWithCover } = require('./tag-collections');
-const { matchesCollection } = require('./collection-matcher');
+const { matchesCollection, resetExclusiveOwners } = require('./collection-matcher');
 const { slugifyTag, resolveAlias, WING_CEILING, FACETS } = require('./tag-vocabulary');
 const { derivedTerms } = require('./derived-terms');
 const { hasCover, coverSrc } = require('./cover-path');
@@ -367,6 +367,7 @@ function getIndex() {
 
 function resetIndex() {
   memo = null;
+  resetExclusiveOwners();
 }
 
 module.exports = { buildIndex, getIndex, resetIndex, tagUrl, recordLinks };

@@ -26,11 +26,11 @@
 
 const fs = require('fs');
 const path = require('path');
-const readline = require('readline');
-const https = require('https');
+const readline = require('readline/promises');
 const { execFileSync } = require('child_process');
 const { BookMetadataAggregator } = require('./utils/book-metadata-aggregator');
 const CSVHandler = require('./utils/csv-handler');
+const { conventionalCoverFilename } = require('./utils/cover-path');
 const {
   loadCatalogSync,
   resolveWing,
@@ -242,33 +242,6 @@ async function searchBookMetadata(bookInfo) {
 }
 
 /**
- * Generate cover filename following convention:
- *   {author_last}_{author_first}_{title-kebab}_{isbn}.jpg — all lowercase.
- *
- * This used to emit `{First}_{Last}_{Title}_{isbn}.jpg` in mixed case, which is
- * neither the documented convention nor what the shelf uses. It only showed on
- * records where research-asst hadn't already set `cover_image.local_path`
- * (it names files correctly itself), so the ingest's own naming went unexercised
- * on most adds. Existing files keep their historical names; this fixes new ones.
- */
-function generateCoverFilename(author_last, author_first, title, isbn) {
-  const part = (str, sep) => (str || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, '')
-    .trim()
-    .replace(/[\s-]+/g, sep)
-    .substring(0, 50)
-    .replace(new RegExp(`\\${sep}+$`), '');
-
-  const authorPart = [part(author_last, '_'), part(author_first, '_')]
-    .filter(Boolean).join('_') || 'unknown';
-  const titlePart = part(title, '-');
-  const isbnPart = isbn ? `_${isbn.replace(/[^0-9Xx]/g, '').toLowerCase()}` : '';
-
-  return `${authorPart}_${titlePart}${isbnPart}.jpg`;
-}
-
-/**
  * ISBN-13 checksum. Also validates the 977x ISSN/EAN barcodes periodicals use,
  * since they share the EAN-13 check-digit algorithm. Returns true/false, or
  * null when the input isn't 13 digits.
@@ -437,23 +410,20 @@ function findExistingMatches(records, bookData) {
 // Prompts even when --yes was passed: --yes covers the routine confirm, not a
 // duplicate override. With no interactive stdin (a scripted re-run) the prompt
 // gets no answer and resolves false, so the run aborts instead of appending.
-function confirmDuplicateAdd() {
-  return new Promise((resolve) => {
-    const rl = readline.createInterface({
-      input: process.stdin,
-      output: process.stdout
-    });
-    let answered = false;
-    rl.question('Add anyway? (y/n): ', (answer) => {
-      answered = true;
-      rl.close();
-      const a = answer.trim().toLowerCase();
-      resolve(a === 'y' || a === 'yes');
-    });
-    rl.on('close', () => {
-      if (!answered) resolve(false);
-    });
+async function confirmDuplicateAdd() {
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout
   });
+  try {
+    const answer = await rl.question('Add anyway? (y/n): ');
+    const a = answer.trim().toLowerCase();
+    return a === 'y' || a === 'yes';
+  } catch {
+    return false;
+  } finally {
+    rl.close();
+  }
 }
 
 /**
@@ -465,25 +435,23 @@ async function interactiveMode() {
     output: process.stdout
   });
 
-  const question = (prompt) => new Promise(resolve => rl.question(prompt, resolve));
-
   console.log('\n📚 Add Book - Interactive Mode\n');
   console.log('Paste book description (press Enter twice when done):\n');
 
-  let inputLines = [];
-
-  rl.on('line', (line) => {
-    if (line.trim() === '' && inputLines.length > 0) {
-      rl.close();
-    } else {
+  const inputLines = [];
+  try {
+    for await (const line of rl) {
+      if (line.trim() === '' && inputLines.length > 0) {
+        break;
+      }
       inputLines.push(line);
     }
-  });
+  } finally {
+    rl.close();
+  }
 
-  rl.on('close', async () => {
-    const text = inputLines.join('\n');
-    await processBook(text);
-  });
+  const text = inputLines.join('\n');
+  await processBook(text);
 }
 
 /**
@@ -545,10 +513,12 @@ async function processBook(text) {
         console.log(`   + Description: ${bookData.description.substring(0, 80)}...`);
       }
 
-      // Additional enrichment
+      // Additional enrichment — fold subjects into notes (there is no subjects CSV column)
       if (metadata.subjects && metadata.subjects.length > 0) {
-        bookData.subjects = metadata.subjects.slice(0, 5).join('; ');
-        console.log(`   + Subjects: ${bookData.subjects}`);
+        const subjectsList = metadata.subjects.slice(0, 5).join('; ');
+        const subjectsNote = `Subjects: ${subjectsList}.`;
+        bookData.notes = [bookData.notes, subjectsNote].filter(Boolean).join(' ');
+        console.log(`   + Subjects (folded into notes): ${subjectsList}`);
       }
 
       if (metadata.binding && !bookData.binding) {
@@ -562,16 +532,25 @@ async function processBook(text) {
 
     // Wing, id and target file
     const wing = resolveTargetWing();
-    const { nextId, headers, file } = readCatalogFor(wing);
+    const { records, nextId, headers, file } = readCatalogFor(wing);
     const target = path.relative(ROOT, file);
 
-    // Generate cover filename
-    const coverFilename = generateCoverFilename(
-      bookData.author_last,
-      bookData.author_first,
-      bookData.title,
-      bookData.isbn_asin
-    );
+    // Duplicate guard across all wings
+    const existing = findExistingMatches(records, bookData);
+    if (existing.length > 0) {
+      console.log('⚠️  Possible duplicate — already in the catalogue:');
+      existing.forEach((r) => {
+        console.log(`   id ${r.id} [${r.collection}]: ${r.title} — ${r.author_full_name}${r.isbn_asin ? ` (ISBN ${r.isbn_asin})` : ''}`);
+      });
+      const proceed = await confirmDuplicateAdd();
+      if (!proceed) {
+        console.log('\n❌ Cancelled - no changes made (duplicate)\n');
+        return;
+      }
+    }
+
+    // Generate cover filename using the canonical convention
+    const coverFilename = conventionalCoverFilename(bookData);
 
     bookData.image_url = `/assets/images/books/${coverFilename}`;
 
@@ -590,55 +569,64 @@ async function processBook(text) {
     console.log(`Location:        ${ACCESSION_LOCATION}`);
     console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
 
-    // Ask for confirmation
-    const rl = readline.createInterface({
-      input: process.stdin,
-      output: process.stdout
-    });
-
-    rl.question(`Add this book to ${target}? (y/n): `, async (answer) => {
-      if (answer.toLowerCase() === 'y' || answer.toLowerCase() === 'yes') {
-        // Add to CSV
-        const record = await addBookToCSV(bookData, nextId, headers, file, wing);
-
-        console.log('\n✅ Book added successfully!\n');
-
-        // Validate CSV structure immediately using robust validator
-        console.log('🔍 Validating CSV structure...');
-        try {
-          const validateScript = path.join(__dirname, 'validate-csv-robust.js');
-          if (fs.existsSync(validateScript)) {
-            execFileSync(process.execPath, [validateScript], {
-              stdio: 'inherit',
-              cwd: path.join(__dirname, '..')
-            });
-            console.log('✅ CSV validation passed!\n');
-          } else {
-            console.log('⚠️  CSV validator not found, skipping validation\n');
-          }
-        } catch (error) {
-          console.error('❌ CSV VALIDATION FAILED!');
-          console.error('   This means the CSV has structural errors.');
-          console.error('   Please run: node scripts/validate-csv-robust.js');
-          console.error('   Fix any issues before committing.\n');
-          process.exit(1);
-        }
-        console.log('📸 Cover Image Instructions:');
-        console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-        console.log(`Place cover image at: src/assets/images/books/${coverFilename}\n`);
-
-        console.log('🔨 Next Steps:');
-        console.log('  1. Add cover image to books/ folder');
-        console.log('  2. Run: npm test (full test suite)');
-        console.log('  3. Run: npm run build');
-        console.log('  4. Commit changes');
-        console.log('\n💡 Tip: CSV validation ran automatically. If you manually edit a catalogue CSV later,');
-        console.log('   always run: node scripts/validate-csv-structure.js\n');
-      } else {
-        console.log('\n❌ Cancelled - no changes made\n');
+    // Ask for confirmation (awaited sequentially so --file mode has no stdin races)
+    let confirmed = assumeYes;
+    if (!confirmed) {
+      const rl = readline.createInterface({
+        input: process.stdin,
+        output: process.stdout
+      });
+      try {
+        const answer = await rl.question(`Add this book to ${target}? (y/n): `);
+        const a = answer.trim().toLowerCase();
+        confirmed = a === 'y' || a === 'yes';
+      } catch {
+        confirmed = false;
+      } finally {
+        rl.close();
       }
-      rl.close();
-    });
+    }
+
+    if (confirmed) {
+      // Add to CSV
+      await addBookToCSV(bookData, nextId, headers, file, wing);
+
+      console.log('\n✅ Book added successfully!\n');
+
+      // Validate CSV structure immediately using robust validator
+      console.log('🔍 Validating CSV structure...');
+      try {
+        const validateScript = path.join(__dirname, 'validate-csv-robust.js');
+        if (fs.existsSync(validateScript)) {
+          execFileSync(process.execPath, [validateScript], {
+            stdio: 'inherit',
+            cwd: path.join(__dirname, '..')
+          });
+          console.log('✅ CSV validation passed!\n');
+        } else {
+          console.log('⚠️  CSV validator not found, skipping validation\n');
+        }
+      } catch (error) {
+        console.error('❌ CSV VALIDATION FAILED!');
+        console.error('   This means the CSV has structural errors.');
+        console.error('   Please run: node scripts/validate-csv-robust.js');
+        console.error('   Fix any issues before committing.\n');
+        process.exit(1);
+      }
+      console.log('📸 Cover Image Instructions:');
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+      console.log(`Place cover image at: src/assets/images/books/${coverFilename}\n`);
+
+      console.log('🔨 Next Steps:');
+      console.log('  1. Add cover image to books/ folder');
+      console.log('  2. Run: npm test (full test suite)');
+      console.log('  3. Run: npm run build');
+      console.log('  4. Commit changes');
+      console.log('\n💡 Tip: CSV validation ran automatically. If you manually edit a catalogue CSV later,');
+      console.log('   always run: node scripts/validate-csv-structure.js\n');
+    } else {
+      console.log('\n❌ Cancelled - no changes made\n');
+    }
   } catch (error) {
     console.error('Error:', error.message);
     process.exit(1);
@@ -795,26 +783,24 @@ async function processBookFromJSON(jsonPath) {
 
     // Download cover image if URL provided
     if (researchData.cover_image?.url && !researchData.cover_image?.local_path) {
-      const coverFilename = generateCoverFilename(
-        bookData.author_last,
-        bookData.author_first,
-        bookData.title,
-        bookData.isbn_asin
-      );
+      const coverFilename = conventionalCoverFilename(bookData);
 
       const coverPath = path.join(COVERS_DIR, coverFilename);
 
       console.log('📸 Downloading cover image...');
       const { BookResearchClient } = require('./utils/book-research-client');
       const client = new BookResearchClient();
+      try {
+        const downloadResult = await client.downloadImage(
+          researchData.cover_image.url,
+          coverPath
+        );
 
-      const downloadResult = await client.downloadImage(
-        researchData.cover_image.url,
-        coverPath
-      );
-
-      if (downloadResult.success) {
-        bookData.image_url = `/assets/images/books/${coverFilename}`;
+        if (downloadResult.success) {
+          bookData.image_url = `/assets/images/books/${coverFilename}`;
+        }
+      } finally {
+        client.close();
       }
     }
 
@@ -875,14 +861,20 @@ async function processBookFromJSON(jsonPath) {
         input: process.stdin,
         output: process.stdout
       });
-      rl.question(`Add this book to ${target}? (y/n): `, async (answer) => {
-        if (answer.toLowerCase() === 'y' || answer.toLowerCase() === 'yes') {
-          await doAdd();
-        } else {
-          console.log('\n❌ Cancelled - no changes made\n');
-        }
+      let answer = '';
+      try {
+        answer = await rl.question(`Add this book to ${target}? (y/n): `);
+      } catch {
+        answer = '';
+      } finally {
         rl.close();
-      });
+      }
+      const a = answer.trim().toLowerCase();
+      if (a === 'y' || a === 'yes') {
+        await doAdd();
+      } else {
+        console.log('\n❌ Cancelled - no changes made\n');
+      }
     }
   } catch (error) {
     console.error('Error:', error.message);

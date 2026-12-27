@@ -8,6 +8,14 @@ const sharp = require('sharp');
 const SCRIPT = path.join(__dirname, '..', 'scripts', 'auto-crop-covers.py');
 const hasPillow = spawnSync('python3', ['-c', 'import PIL']).status === 0;
 
+if (!hasPillow && process.env.CI) {
+  describe('auto-crop-covers.py environment', function () {
+    it('requires Pillow to be installed in CI', function () {
+      expect.fail('Pillow (PIL) must be installed in CI (pip install -r requirements.txt)');
+    });
+  });
+}
+
 // The script's exit status is its contract: 0 only when the crop is clean.
 (hasPillow ? describe : describe.skip)('auto-crop-covers.py exit status', function () {
   this.timeout(20000);

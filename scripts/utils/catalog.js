@@ -138,26 +138,14 @@ function rel(file) {
 }
 
 /**
- * Strict structural pass: header + every row must have exactly 37 fields, and
- * every file's header must match the default wing's header field for field.
- * csv-parse reports the offending line number when a row is short or long.
- * @returns {string[]} the header
+ * Validate header column count and canonical equality against the default wing.
+ * @param {string} file
+ * @param {string[]} header
+ * @param {string[]|null} canonicalHeader
+ * @returns {string[]}
  */
-function checkStructure(file, canonicalHeader) {
-    let rows;
-    try {
-        rows = parse(fs.readFileSync(file, 'utf8'), {
-            columns: false,
-            relax_column_count: false,
-            skip_empty_lines: true,
-            quote: '"',
-            escape: '"',
-        });
-    } catch (err) {
-        throw new CatalogError(`${rel(file)}: ${err.message}`);
-    }
-    if (rows.length === 0) throw new CatalogError(`${rel(file)} is empty (needs at least the header row)`);
-    const header = rows[0];
+function validateHeader(file, header, canonicalHeader) {
+    if (!header) throw new CatalogError(`${rel(file)} is empty (needs at least the header row)`);
     if (header.length !== EXPECTED_COLUMNS) {
         throw new CatalogError(`${rel(file)}: header has ${header.length} columns, expected ${EXPECTED_COLUMNS}`);
     }
@@ -168,6 +156,85 @@ function checkStructure(file, canonicalHeader) {
         }
     }
     return header;
+}
+
+/**
+ * Single-pass CSV parser: validates strict 37-column structure, canonical header,
+ * and cleans/normalizes every row without reading or parsing the file twice.
+ * @param {string} file
+ * @param {string} content
+ * @param {string[]|null} canonicalHeader
+ * @returns {{header: string[], result: {data: Object[], errors: Object[], stats: Object}}}
+ */
+function parseCatalogContent(file, content, canonicalHeader) {
+    let rows;
+    try {
+        rows = parse(content, {
+            columns: false,
+            relax_column_count: false,
+            skip_empty_lines: true,
+            quote: '"',
+            escape: '"',
+        });
+    } catch (err) {
+        throw new CatalogError(`${rel(file)}: ${err.message}`);
+    }
+    if (rows.length === 0) throw new CatalogError(`${rel(file)} is empty (needs at least the header row)`);
+    const header = validateHeader(file, rows[0], canonicalHeader);
+
+    const result = {
+        data: [],
+        errors: [],
+        stats: {
+            totalRows: rows.length - 1,
+            validRows: 0,
+            invalidRows: 0,
+            correctedRows: 0,
+        },
+    };
+
+    for (let i = 1; i < rows.length; i++) {
+        const cells = rows[i];
+        const record = {};
+        for (let k = 0; k < header.length; k++) {
+            record[header[k]] = cells[k];
+        }
+        try {
+            const cleanRecord = CSVHandler.validateAndCleanRecord(record, i);
+            const book = cleanRecord.record;
+
+            // Ensure consistent author formatting
+            if (!book.author_full_name && (book.author_first || book.author_last)) {
+                book.author_full_name = `${book.author_first || ''} ${book.author_last || ''}`.trim();
+            }
+
+            // Clean ISBN (preserve ISBN-10 check digit 'X'/'x')
+            if (book.isbn_asin) {
+                book.isbn_asin = book.isbn_asin.toUpperCase().replace(/[^0-9A-Z]/g, '');
+            }
+
+            result.data.push(book);
+            if (cleanRecord.corrected) result.stats.correctedRows++;
+            result.stats.validRows++;
+            if (cleanRecord.warnings.length > 0) {
+                result.errors.push({
+                    row: i,
+                    type: 'warning',
+                    warnings: cleanRecord.warnings,
+                });
+            }
+        } catch (error) {
+            result.stats.invalidRows++;
+            result.errors.push({
+                row: i,
+                type: 'error',
+                message: error.message,
+                record,
+            });
+        }
+    }
+
+    return { header, result };
 }
 
 function fatal(result, file) {
@@ -218,13 +285,14 @@ function assemble(parts) {
     return { data, files };
 }
 
-function structuralPass(entries) {
-    let canonical = null;
-    for (const { file } of entries) {
-        const header = checkStructure(file, canonical);
-        if (!canonical) canonical = header;
-    }
-    return canonical;
+function cloneCatalogValue(value) {
+    return {
+        ...value,
+        data: [...value.data],
+        files: value.files.map(f => ({ ...f })),
+        wings: [...value.wings],
+        columns: [...value.columns],
+    };
 }
 
 // mtime+size keyed catalog cache: eliminates N+1 CSV re-reads across Eleventy
@@ -262,17 +330,21 @@ async function loadCatalog(options = {}) {
     const dataDir = path.resolve(options.dataDir || DATA_DIR);
     const fp = catalogFingerprint(dataDir);
     const hit = fp && catalogCache.get(dataDir);
-    if (hit && hit.fp === fp) return hit.value;
+    if (hit && hit.fp === fp) return cloneCatalogValue(hit.value);
 
     const entries = listCatalogFiles(dataDir);
-    const columns = structuralPass(entries);
+    const contents = await Promise.all(entries.map(entry => fs.promises.readFile(entry.file, 'utf8')));
+    let columns = null;
     const parts = [];
-    for (const entry of entries) {
-        parts.push({ ...entry, result: await CSVHandler.readBooks(entry.file) });
+    for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        const { header, result } = parseCatalogContent(entry.file, contents[i], columns);
+        if (!columns) columns = header;
+        parts.push({ ...entry, result });
     }
     const value = { ...assemble(parts), wings: entries.map(e => e.wing), columns };
     if (fp) catalogCache.set(dataDir, { fp, value });
-    return value;
+    return cloneCatalogValue(value);
 }
 
 /**
@@ -283,14 +355,19 @@ function loadCatalogSync(options = {}) {
     const dataDir = path.resolve(options.dataDir || DATA_DIR);
     const fp = catalogFingerprint(dataDir);
     const hit = fp && catalogCache.get(dataDir);
-    if (hit && hit.fp === fp) return hit.value;
+    if (hit && hit.fp === fp) return cloneCatalogValue(hit.value);
 
     const entries = listCatalogFiles(dataDir);
-    const columns = structuralPass(entries);
-    const parts = entries.map(entry => ({ ...entry, result: CSVHandler.readBooksSync(entry.file) }));
+    let columns = null;
+    const parts = entries.map(entry => {
+        const content = fs.readFileSync(entry.file, 'utf8');
+        const { header, result } = parseCatalogContent(entry.file, content, columns);
+        if (!columns) columns = header;
+        return { ...entry, result };
+    });
     const value = { ...assemble(parts), wings: entries.map(e => e.wing), columns };
     if (fp) catalogCache.set(dataDir, { fp, value });
-    return value;
+    return cloneCatalogValue(value);
 }
 
 /**
@@ -415,26 +492,40 @@ function fileForIdentifier(identifier, options = {}) {
 function renderMergedCsv(options = {}) {
     const dataDir = options.dataDir || DATA_DIR;
     const all = listCatalogFiles(dataDir);
-    structuralPass(all);
-    const entries = options.includeUnpublished ? all : all.filter(e => e.wing.isDefault || e.wing.live);
     const out = [];
-    entries.forEach(({ slug, file }, fileIndex) => {
-        const records = parse(fs.readFileSync(file, 'utf8'), {
-            columns: false,
-            raw: true,
-            relax_column_count: false,
-            skip_empty_lines: true,
-            quote: '"',
-            escape: '"',
-        });
+    let canonical = null;
+    let emittedHeader = false;
+    for (const { slug, file, wing } of all) {
+        let records;
+        try {
+            records = parse(fs.readFileSync(file, 'utf8'), {
+                columns: false,
+                raw: true,
+                relax_column_count: false,
+                skip_empty_lines: true,
+                quote: '"',
+                escape: '"',
+            });
+        } catch (err) {
+            throw new CatalogError(`${rel(file)}: ${err.message}`);
+        }
+        if (records.length === 0) throw new CatalogError(`${rel(file)} is empty (needs at least the header row)`);
+        const header = validateHeader(file, records[0].record, canonical);
+        if (!canonical) canonical = header;
+
+        if (!options.includeUnpublished && !wing.isDefault && !wing.live) continue;
+
         records.forEach(({ raw }, i) => {
             if (i === 0) {
-                if (fileIndex === 0) out.push(raw.replace(/\r?\n$/, '') + ',"collection"\n');
+                if (!emittedHeader) {
+                    out.push(raw.replace(/\r?\n$/, '') + ',"collection"\n');
+                    emittedHeader = true;
+                }
                 return; // later files: header already emitted
             }
             out.push(raw.replace(/\r?\n$/, '') + `,"${slug}"\n`);
         });
-    });
+    }
     return out.join('');
 }
 

@@ -105,7 +105,7 @@ case $choice in
 esac
 
 # Create the cron job entry (--no-git is mandatory for unattended runs so
-# mid-edit CSVs are never committed with --no-verify; GitHub Actions snapshots
+# mid-edit CSVs are never committed automatically; GitHub Actions snapshots
 # validated CSVs on every push).
 CRON_ENTRY="$CRON_SCHEDULE cd \"$PROJECT_DIR\" && \"$BACKUP_SCRIPT\" --no-git >> \"$CRON_LOG\" 2>&1"
 
@@ -131,6 +131,7 @@ echo ""
 echo -e "${YELLOW}Important:${NC}"
 echo "  - Backups run automatically in the background"
 echo "  - Check logs with: tail -f $CRON_LOG"
+echo "  - Rotate $CRON_LOG periodically (e.g. via newsyslog/logrotate) so it does not grow unbounded"
 echo "  - Verify with: crontab -l"
 echo "  - Test backup: $BACKUP_SCRIPT"
 echo ""
@@ -140,10 +141,12 @@ echo "  - Daily:   30 backups (last 30 days)"
 echo "  - Weekly:  12 backups (last 3 months)"
 echo ""
 
-# Verify cron service is running
-if ! launchctl list | grep -q "com.vix.cron"; then
-    echo -e "${YELLOW}Warning: cron service may not be running${NC}"
-    echo "On macOS, you may need to enable cron in System Settings > Privacy & Security > Full Disk Access"
+# Verify cron service is running (macOS launchctl only)
+if command -v launchctl >/dev/null 2>&1; then
+    if ! launchctl list | grep -q "com.vix.cron"; then
+        echo -e "${YELLOW}Warning: cron service may not be running${NC}"
+        echo "On macOS, you may need to enable cron in System Settings > Privacy & Security > Full Disk Access"
+    fi
 fi
 
 exit 0

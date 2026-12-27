@@ -185,39 +185,51 @@ class RateLimiter {
         this.requests = [];
         this.activeRequests = 0;
         this.lastRequestTime = 0;
+        this._queue = Promise.resolve();
     }
 
     async waitForSlot() {
-        const now = Date.now();
-
-        // Respect minimum interval between requests
-        const timeSinceLastRequest = now - this.lastRequestTime;
-        if (timeSinceLastRequest < this.config.minInterval) {
-            const waitTime = this.config.minInterval - timeSinceLastRequest;
-            await new Promise(resolve => setTimeout(resolve, waitTime));
-        }
-
-        // Check concurrent request limit
-        while (this.activeRequests >= this.config.maxConcurrent) {
-            await new Promise(resolve => setTimeout(resolve, 100));
-        }
-
-        // Clean old requests from burst window
-        const burstWindow = 60000; // 1 minute
-        this.requests = this.requests.filter(time => now - time < burstWindow);
-
-        // Check burst limit
-        if (this.requests.length >= this.config.burstLimit) {
-            const oldestRequest = Math.min(...this.requests);
-            const waitTime = burstWindow - (now - oldestRequest);
-            if (waitTime > 0) {
+        const acquire = async () => {
+            // Respect minimum interval between requests
+            let now = Date.now();
+            const timeSinceLastRequest = now - this.lastRequestTime;
+            if (timeSinceLastRequest < this.config.minInterval) {
+                const waitTime = this.config.minInterval - timeSinceLastRequest;
                 await new Promise(resolve => setTimeout(resolve, waitTime));
             }
-        }
 
-        this.requests.push(now);
-        this.lastRequestTime = now;
-        this.activeRequests++;
+            // Check concurrent request limit
+            while (this.activeRequests >= this.config.maxConcurrent) {
+                await new Promise(resolve => setTimeout(resolve, 100));
+            }
+
+            // Recompute timestamp AFTER waking from sleeps
+            now = Date.now();
+
+            // Clean old requests from burst window
+            const burstWindow = 60000; // 1 minute
+            this.requests = this.requests.filter(time => now - time < burstWindow);
+
+            // Check burst limit
+            if (this.requests.length >= this.config.burstLimit) {
+                const oldestRequest = Math.min(...this.requests);
+                const waitTime = burstWindow - (now - oldestRequest);
+                if (waitTime > 0) {
+                    await new Promise(resolve => setTimeout(resolve, waitTime));
+                }
+                now = Date.now();
+                this.requests = this.requests.filter(time => now - time < burstWindow);
+            }
+
+            const sendTime = Date.now();
+            this.requests.push(sendTime);
+            this.lastRequestTime = sendTime;
+            this.activeRequests++;
+        };
+
+        const run = this._queue.then(acquire);
+        this._queue = run.catch(() => {});
+        return run;
     }
 
     releaseSlot() {
@@ -315,6 +327,37 @@ class BookAPIClient {
     }
 
     /**
+     * Redact configured API keys and sensitive query parameters from strings before logging.
+     */
+    _redactSecrets(value) {
+        let out = String(value ?? '');
+        const secrets = [
+            process.env.GOOGLE_BOOKS_API_KEY,
+            process.env.LIBRARY_THING_API_KEY
+        ].filter(s => s && s !== 'devkey');
+
+        for (const secret of secrets) {
+            out = out.split(secret).join('[REDACTED]');
+            const encoded = encodeURIComponent(secret);
+            if (encoded !== secret) {
+                out = out.split(encoded).join('[REDACTED]');
+            }
+        }
+
+        out = out.replace(/([?&](?:key|api_key|token|secret)=)[^&\s]+/gi, '$1[REDACTED]');
+        return out;
+    }
+
+    /**
+     * Normalize and validate ISBN-10 (including X/x check digit) or ISBN-13.
+     */
+    _normalizeIsbn(isbn) {
+        if (!isbn) return '';
+        const cleaned = String(isbn).replace(/[-\s]/g, '');
+        return /^(?:\d{9}[\dXx]|\d{13})$/.test(cleaned) ? cleaned.toUpperCase() : '';
+    }
+
+    /**
      * Make HTTP request with retry logic and rate limiting
      */
     async makeRequest(url, options = {}) {
@@ -354,7 +397,7 @@ class BookAPIClient {
                         this.config.retry.maxDelay
                     );
 
-                    console.log(`  Request attempt ${attempt}/${this.config.retry.maxRetries} failed: ${error.message}`);
+                    console.log(`  Request attempt ${attempt}/${this.config.retry.maxRetries} failed: ${this._redactSecrets(error.message)}`);
                     console.log(`  Retrying in ${delay}ms...`);
 
                     await new Promise(resolve => setTimeout(resolve, delay));
@@ -363,7 +406,7 @@ class BookAPIClient {
         }
 
         this.stats.errors++;
-        throw new Error(`Request failed after ${this.config.retry.maxRetries} attempts: ${lastError.message}`);
+        throw new Error(`Request failed after ${this.config.retry.maxRetries} attempts: ${this._redactSecrets(lastError.message)}`);
     }
 
     /**
@@ -399,20 +442,22 @@ class BookAPIClient {
             }
 
             const requestOptions = {
+                method: options.method || 'GET',
                 headers: {
                     'User-Agent': options.userAgent || this.config.request.userAgent,
                     'Accept': 'application/json'
                 }
                 // NOTE: we manage timeouts ourselves instead of passing
-                // `timeout` to https.get, which only covers the socket idle
+                // `timeout` to https.request, which only covers the socket idle
                 // timeout and does not protect against slow reads.
             };
 
-            const req = https.get(url, requestOptions, (res) => {
+            const req = https.request(url, requestOptions, (res) => {
                 // Connection established -- cancel the connection timer.
                 clearTimeout(connectionTimer);
 
                 let data = '';
+                let bytesReceived = 0;
                 let lastDataTime = Date.now();
 
                 // Read-stall monitor: check every second whether data is still
@@ -425,11 +470,12 @@ class BookAPIClient {
                 }, 1000);
 
                 res.on('data', chunk => {
+                    bytesReceived += Buffer.byteLength(chunk);
                     data += chunk;
                     lastDataTime = Date.now();
 
                     // Response size guard
-                    if (data.length > MAX_RESPONSE_BYTES) {
+                    if (bytesReceived > MAX_RESPONSE_BYTES) {
                         req.destroy();
                         settle(reject, new Error('Response too large (>10 MB)'));
                     }
@@ -466,6 +512,8 @@ class BookAPIClient {
             req.on('error', (err) => {
                 settle(reject, err);
             });
+
+            req.end();
         });
     }
 
@@ -473,7 +521,8 @@ class BookAPIClient {
      * Search for book cover using Google Books API
      */
     async searchGoogleBooks(book, options = {}) {
-        const cacheKey = `google_${book.isbn || book.title}_${book.author}`;
+        const cleanIsbn = this._normalizeIsbn(book.isbn);
+        const cacheKey = `google_${cleanIsbn || book.title}_${book.author}`;
         const cached = this.cache.get(cacheKey);
 
         if (cached) {
@@ -484,8 +533,8 @@ class BookAPIClient {
         try {
             // Build search query
             let query;
-            if (book.isbn && book.isbn.match(/^\d{10,13}$/)) {
-                query = `isbn:${book.isbn}`;
+            if (cleanIsbn) {
+                query = `isbn:${cleanIsbn}`;
             } else {
                 const parts = [];
                 if (book.author) parts.push(`"${book.author}"`);
@@ -497,7 +546,11 @@ class BookAPIClient {
                 throw new Error('No valid search parameters provided');
             }
 
-            const url = this.config.apis.googleBooks.replace('{query}', encodeURIComponent(query));
+            let url = this.config.apis.googleBooks.replace('{query}', encodeURIComponent(query));
+            const googleApiKey = process.env.GOOGLE_BOOKS_API_KEY;
+            if (googleApiKey) {
+                url += `&key=${encodeURIComponent(googleApiKey)}`;
+            }
             const data = await this.makeRequest(url);
 
             if (!data.items || data.items.length === 0) {
@@ -579,10 +632,9 @@ class BookAPIClient {
             return result;
 
         } catch (error) {
-            console.log(`  Google Books API error: ${error.message}`);
-            const result = { found: false, source: 'Google Books', error: error.message };
-            this.cache.set(cacheKey, result);
-            return result;
+            const safeMessage = this._redactSecrets(error.message);
+            console.log(`  Google Books API error: ${safeMessage}`);
+            return { found: false, source: 'Google Books', error: safeMessage };
         }
     }
 
@@ -590,11 +642,12 @@ class BookAPIClient {
      * Search for book cover using Open Library API
      */
     async searchOpenLibrary(book) {
-        if (!book.isbn || !book.isbn.match(/^\d{10,13}$/)) {
+        const cleanIsbn = this._normalizeIsbn(book.isbn);
+        if (!cleanIsbn) {
             return { found: false, source: 'Open Library', reason: 'No valid ISBN provided' };
         }
 
-        const cacheKey = `openlibrary_${book.isbn}`;
+        const cacheKey = `openlibrary_${cleanIsbn}`;
         const cached = this.cache.get(cacheKey);
 
         if (cached) {
@@ -603,10 +656,10 @@ class BookAPIClient {
         }
 
         try {
-            const url = this.config.apis.openLibrary.replace('{isbn}', book.isbn);
+            const url = this.config.apis.openLibrary.replace('{isbn}', cleanIsbn);
             const data = await this.makeRequest(url);
 
-            const bookKey = `ISBN:${book.isbn}`;
+            const bookKey = `ISBN:${cleanIsbn}`;
             if (data[bookKey] && data[bookKey].cover) {
                 const cover = data[bookKey].cover;
                 const imageUrl = cover.large || cover.medium || cover.small;
@@ -635,10 +688,8 @@ class BookAPIClient {
             return result;
 
         } catch (error) {
-            console.log(`  Open Library API error: ${error.message}`);
-            const result = { found: false, source: 'Open Library', error: error.message };
-            this.cache.set(cacheKey, result);
-            return result;
+            console.log(`  Open Library API error: ${this._redactSecrets(error.message)}`);
+            return { found: false, source: 'Open Library', error: this._redactSecrets(error.message) };
         }
     }
 
@@ -646,11 +697,12 @@ class BookAPIClient {
      * Search for book cover using WorldCat API
      */
     async searchWorldCat(book) {
-        if (!book.isbn || !book.isbn.match(/^\d{10,13}$/)) {
+        const cleanIsbn = this._normalizeIsbn(book.isbn);
+        if (!cleanIsbn) {
             return { found: false, source: 'WorldCat', reason: 'No valid ISBN provided' };
         }
 
-        const cacheKey = `worldcat_${book.isbn}`;
+        const cacheKey = `worldcat_${cleanIsbn}`;
         const cached = this.cache.get(cacheKey);
 
         if (cached) {
@@ -659,7 +711,7 @@ class BookAPIClient {
         }
 
         try {
-            const url = this.config.apis.worldcat.replace('{isbn}', book.isbn);
+            const url = this.config.apis.worldcat.replace('{isbn}', cleanIsbn);
 
             // For WorldCat, we need to check if the image exists by making a HEAD request
             await this.makeRequest(url, { method: 'HEAD' });
@@ -669,7 +721,7 @@ class BookAPIClient {
                 source: 'WorldCat',
                 imageUrl: url,
                 metadata: {
-                    isbn: book.isbn
+                    isbn: cleanIsbn
                 }
             };
 
@@ -677,10 +729,8 @@ class BookAPIClient {
             return result;
 
         } catch (error) {
-            console.log(`  WorldCat API error: ${error.message}`);
-            const result = { found: false, source: 'WorldCat', error: error.message };
-            this.cache.set(cacheKey, result);
-            return result;
+            console.log(`  WorldCat API error: ${this._redactSecrets(error.message)}`);
+            return { found: false, source: 'WorldCat', error: this._redactSecrets(error.message) };
         }
     }
 
@@ -688,11 +738,12 @@ class BookAPIClient {
      * Search for book cover using LibraryThing API
      */
     async searchLibraryThing(book) {
-        if (!book.isbn || !book.isbn.match(/^\d{10,13}$/)) {
+        const cleanIsbn = this._normalizeIsbn(book.isbn);
+        if (!cleanIsbn) {
             return { found: false, source: 'LibraryThing', reason: 'No valid ISBN provided' };
         }
 
-        const cacheKey = `librarything_${book.isbn}`;
+        const cacheKey = `librarything_${cleanIsbn}`;
         const cached = this.cache.get(cacheKey);
 
         if (cached) {
@@ -706,7 +757,7 @@ class BookAPIClient {
 
             const coverUrl = this.config.apis.libraryThing
                 .replace('devkey', apiKey)
-                .replace('{isbn}', book.isbn);
+                .replace('{isbn}', cleanIsbn);
 
             // LibraryThing covers are direct image URLs, test with HEAD request
             await this._testImageUrl(coverUrl);
@@ -716,7 +767,7 @@ class BookAPIClient {
                 source: 'LibraryThing',
                 imageUrl: coverUrl,
                 metadata: {
-                    isbn: book.isbn
+                    isbn: cleanIsbn
                 }
             };
 
@@ -724,18 +775,13 @@ class BookAPIClient {
             return result;
 
         } catch (error) {
-            const apiKey = process.env.LIBRARY_THING_API_KEY;
-            const safeMessage = apiKey && apiKey !== 'devkey'
-                ? String(error.message).split(apiKey).join('[REDACTED]')
-                : error.message;
+            const safeMessage = this._redactSecrets(error.message);
             console.log(`  LibraryThing cover API error: ${safeMessage}`);
-            const result = {
+            return {
                 found: false,
                 source: 'LibraryThing',
                 reason: safeMessage
             };
-            this.cache.set(cacheKey, result);
-            return result;
         }
     }
 
@@ -855,12 +901,14 @@ class BookAPIClient {
             return filepath;
         }
 
+        const safeUrlForLog = this._redactSecrets(imageUrl);
+
         if (options.dryRun) {
-            console.log(`  [DRY RUN] Would download: ${imageUrl} -> ${filename}`);
+            console.log(`  [DRY RUN] Would download: ${safeUrlForLog} -> ${filename}`);
             return filepath;
         }
 
-        console.log(`  📥 Downloading: ${imageUrl}`);
+        console.log(`  📥 Downloading: ${safeUrlForLog}`);
 
         try {
             await this._downloadFile(imageUrl, filepath);
@@ -884,7 +932,7 @@ class BookAPIClient {
             if (fs.existsSync(filepath)) {
                 fs.unlinkSync(filepath);
             }
-            throw new Error(`Download failed: ${error.message}`);
+            throw new Error(`Download failed: ${this._redactSecrets(error.message)}`);
         }
     }
 
@@ -898,14 +946,19 @@ class BookAPIClient {
      *    whitelist. If the redirect target is not on an allowed host the
      *    download is aborted. A maximum of maxRedirects hops (default 5) is
      *    enforced to prevent redirect loops.
-     *  - File-handle cleanup: the write stream is destroyed on every error
-     *    path so we never leak file descriptors.
+     *  - Timeouts and size cap: connection timeout, 10s read-stall timeout, and
+     *    40 MB download limit prevent hung sockets and disk exhaustion.
+     *  - Atomic writes: stream only created on HTTP 200, written to a temp file
+     *    and renamed atomically after min-size verification.
      *
      * OWASP ref: A10:2021 - Server-Side Request Forgery (SSRF)
      */
     _downloadFile(url, filepath, _redirectCount) {
         const redirectCount = _redirectCount || 0;
         const maxRedirects = this.config.request.maxRedirects || 5;
+        const timeout = this.config.request.timeout || 15000;
+        const READ_STALL_MS = 10000;
+        const MAX_DOWNLOAD_BYTES = 40 * 1024 * 1024; // 40 MB
 
         return new Promise((resolve, reject) => {
             // --- SSRF gate ---
@@ -915,25 +968,54 @@ class BookAPIClient {
                 return reject(new Error(`SSRF blocked: ${err.message}`));
             }
 
-            const file = fs.createWriteStream(filepath);
-            const headers = {
-                'User-Agent': this.config.request.userAgent
+            let settled = false;
+            let connectionTimer;
+            let readStallTimer;
+            let tmpPath = null;
+            let fileStream = null;
+
+            const cleanupTmp = () => {
+                if (tmpPath) {
+                    try {
+                        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+                    } catch { /* ignore */ }
+                }
             };
 
-            const options = { headers };
+            const settle = (fn, value) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(connectionTimer);
+                clearInterval(readStallTimer);
+                if (fn === reject) {
+                    if (fileStream) {
+                        try { fileStream.destroy(); } catch { /* ignore */ }
+                    }
+                    cleanupTmp();
+                }
+                fn(value);
+            };
 
-            https.get(url, options, (response) => {
-                // --- Redirect handling ---
+            const options = {
+                headers: {
+                    'User-Agent': this.config.request.userAgent
+                }
+            };
+
+            const req = https.get(url, options, (response) => {
+                clearTimeout(connectionTimer);
+
+                // --- Redirect handling (no file created yet) ---
                 if (response.statusCode >= 300 && response.statusCode < 400) {
-                    file.close();
+                    response.resume();
                     const redirectURL = response.headers.location;
 
                     if (!redirectURL) {
-                        return reject(new Error(`Redirect with no Location header (HTTP ${response.statusCode})`));
+                        return settle(reject, new Error(`Redirect with no Location header (HTTP ${response.statusCode})`));
                     }
 
                     if (redirectCount >= maxRedirects) {
-                        return reject(new Error(`Too many redirects (>${maxRedirects})`));
+                        return settle(reject, new Error(`Too many redirects (>${maxRedirects})`));
                     }
 
                     // Validate the redirect target against the same whitelist.
@@ -943,40 +1025,90 @@ class BookAPIClient {
                         absoluteRedirect = new URL(redirectURL, url).href;
                         validateURL(absoluteRedirect);
                     } catch (err) {
-                        return reject(new Error(`Unsafe redirect blocked: ${err.message}`));
+                        return settle(reject, new Error(`Unsafe redirect blocked: ${err.message}`));
                     }
 
                     // Follow the redirect recursively.
+                    clearTimeout(connectionTimer);
+                    clearInterval(readStallTimer);
+                    settled = true;
                     return this._downloadFile(absoluteRedirect, filepath, redirectCount + 1)
                         .then(resolve, reject);
                 }
 
-                if (response.statusCode === 200) {
-                    response.pipe(file);
+                if (response.statusCode !== 200) {
+                    response.resume();
+                    return settle(reject, new Error(`HTTP ${response.statusCode}`));
+                }
 
-                    file.on('finish', () => {
-                        file.close();
+                // Only open the temp WriteStream once HTTP 200 is confirmed
+                tmpPath = `${filepath}.tmp-${process.pid}-${Date.now()}`;
+                fileStream = fs.createWriteStream(tmpPath);
 
-                        // Verify minimum file size
-                        const stats = fs.statSync(filepath);
-                        if (stats.size < IMAGE_CONFIG.validation.minSize) {
-                            reject(new Error(`Image too small (${stats.size} bytes < ${IMAGE_CONFIG.validation.minSize} bytes)`));
-                        } else {
-                            resolve();
+                let bytesReceived = 0;
+                let lastDataTime = Date.now();
+
+                readStallTimer = setInterval(() => {
+                    if (Date.now() - lastDataTime > READ_STALL_MS) {
+                        req.destroy();
+                        response.destroy();
+                        settle(reject, new Error('Read timeout - no data received for 10s'));
+                    }
+                }, 1000);
+
+                response.on('data', (chunk) => {
+                    bytesReceived += Buffer.byteLength(chunk);
+                    lastDataTime = Date.now();
+                    if (bytesReceived > MAX_DOWNLOAD_BYTES) {
+                        req.destroy();
+                        response.destroy();
+                        settle(reject, new Error('Download too large (>40 MB)'));
+                    }
+                });
+
+                response.on('error', (err) => {
+                    settle(reject, err);
+                });
+
+                fileStream.on('error', (err) => {
+                    req.destroy();
+                    settle(reject, err);
+                });
+
+                fileStream.on('finish', () => {
+                    if (settled) return;
+                    fileStream.close((closeErr) => {
+                        if (closeErr) {
+                            return settle(reject, closeErr);
+                        }
+                        try {
+                            // Verify minimum file size before atomic rename
+                            const stats = fs.statSync(tmpPath);
+                            if (stats.size < IMAGE_CONFIG.validation.minSize) {
+                                return settle(
+                                    reject,
+                                    new Error(`Image too small (${stats.size} bytes < ${IMAGE_CONFIG.validation.minSize} bytes)`)
+                                );
+                            }
+                            fs.renameSync(tmpPath, filepath);
+                            tmpPath = null; // Moved into place; don't unlink
+                            settle(resolve);
+                        } catch (err) {
+                            settle(reject, err);
                         }
                     });
+                });
 
-                    file.on('error', (err) => {
-                        file.close();
-                        reject(err);
-                    });
-                } else {
-                    file.close();
-                    reject(new Error(`HTTP ${response.statusCode}`));
-                }
-            }).on('error', (err) => {
-                file.close();
-                reject(err);
+                response.pipe(fileStream);
+            });
+
+            connectionTimer = setTimeout(() => {
+                req.destroy();
+                settle(reject, new Error('Connection timeout'));
+            }, timeout);
+
+            req.on('error', (err) => {
+                settle(reject, err);
             });
         });
     }

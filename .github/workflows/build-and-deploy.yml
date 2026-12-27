@@ -5,29 +5,32 @@ on:
   push:
     branches: ["main"]
 
+  # Verify pull requests targeting main without deploying
+  pull_request:
+    branches: ["main"]
+
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
-permissions:
-  contents: write  # Need write to push to gh-pages branch
-  pages: write
+# Minimal top-level permissions; each job declares only what it needs.
+permissions: {}
 
-# Allow only one concurrent deployment, skipping runs queued between the run in-progress and latest queued.
-# However, do NOT cancel in-progress runs as we want to allow these production deployments to complete.
 concurrency:
-  group: "pages"
-  cancel-in-progress: false
+  group: "build-${{ github.ref }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Build job
-  build:
+  # Build and verify everything with read-only permissions
+  verify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -35,16 +38,16 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Setup Pages
-        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Setup Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
 
-      - name: Install dependencies
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Install Node dependencies
         run: npm ci
-
-      # CSV structure, source-level design rules and the mocha suite. Runs
-      # before the build so a failing test stops the deploy.
-      - name: Run tests
-        run: npm test
 
       - name: Clear Eleventy cache
         run: rm -rf _site .cache
@@ -62,30 +65,73 @@ jobs:
       - name: Build with Eleventy
         run: npm run build
 
-      - name: Copy manual book pages (custom content overrides)
-        run: |
-          if [ -d "src/books/manual" ]; then
-            cp -r src/books/manual/* _site/books/
-            echo "Copied manual book pages to _site/books/"
-          fi
+      # CSV structure, source-level design rules and the mocha suite.
+      # SITE_DIR=_site lets collection-rendering.test.js reuse the built site
+      # instead of running a second Eleventy build.
+      - name: Run tests
+        env:
+          SITE_DIR: _site
+        run: npm test
 
-      # Runs against the final _site, after the manual pages are copied in, so
-      # it validates exactly what ships. Catches the drift that rendered-state
-      # spot checks miss: off-palette greens in :hover / :focus / @media rules,
-      # pages that never load tailwind.css (where @layer base is inert), and
-      # any page that starts hand-rolling the header again.
+      # Runs against the final _site so it validates exactly what ships.
       - name: Validate design system
         run: node scripts/validate-design-system.js
 
-      # Structured data fails silently — a malformed ld+json block is discarded
-      # by search engines while the page renders fine, so nothing short of
-      # parsing every block catches it. Runs against the final _site for the
-      # same reason as the design check above.
+      # Structured data fails silently — parse every ld+json block in _site.
       - name: Validate JSON-LD
         run: node scripts/validate-jsonld.js
 
+      - name: Verify built views
+        run: node scripts/verify-views.js
+
+      - name: Check row dates
+        run: node scripts/update-row-dates.js --check
+
+      - name: Validate LCC entries
+        run: python3 scripts/validate-lcc.py
+
+      - name: Check built site size
+        run: |
+          SIZE_MB=$(du -sm _site | cut -f1)
+          echo "_site size: ${SIZE_MB} MB"
+          if [ "$SIZE_MB" -ge 900 ]; then
+            echo "Error: _site size (${SIZE_MB} MB) exceeds 900 MB limit" >&2
+            exit 1
+          fi
+
       - name: Audit dependencies
-        run: npm audit --audit-level=critical
+        run: npm audit --audit-level=high
+
+      - name: Scan for secrets
+        uses: gitleaks/gitleaks-action@e0c47f48425cdbe83226db2c21919864ef6af030 # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload built site artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: _site/
+          include-hidden-files: true
+          retention-days: 1
+
+  # Deploy only after verify succeeds, and never on pull requests
+  deploy:
+    needs: verify
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: "pages"
+      cancel-in-progress: false
+    steps:
+      - name: Download built site artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: site
+          path: _site
 
       - name: Deploy to gh-pages branch
         uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0

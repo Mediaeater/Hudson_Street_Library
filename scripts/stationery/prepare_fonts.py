@@ -50,13 +50,24 @@ def rename(font, name):
                                  rec.nameID, rec.platformID, rec.platEncID, rec.langID)
 
 
+VALID_FONT_MAGIC = (b"\x00\x01\x00\x00", b"OTTO", b"true")
+
+
 def fetch(rel, dest):
     if os.path.exists(dest):
         return dest
     url = f"{GF}/{rel}".replace("[", "%5B").replace("]", "%5D")
     print(f"  fetching {os.path.basename(dest)}")
-    with urllib.request.urlopen(url) as r, open(dest, "wb") as f:
-        f.write(r.read())
+    with urllib.request.urlopen(url, timeout=30) as r:
+        data = r.read()
+    if len(data) < 4 or data[:4] not in VALID_FONT_MAGIC:
+        raise ValueError(
+            f"Downloaded font {os.path.basename(dest)} does not have a valid TrueType/OpenType header: {data[:4]!r}"
+        )
+    tmp = dest + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, dest)
     return dest
 
 

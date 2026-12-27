@@ -279,7 +279,7 @@ permalink: /404.html
         <div class="error-actions">
             <a href="/" class="error-link">Return Home</a>
             <a href="/collection-explore.html" class="error-link secondary">Browse Collections</a>
-            <a href="/static-demo/" class="error-link secondary">Search Library</a>
+            <a href="/search/" class="error-link secondary">Search Library</a>
         </div>
     </main>
 
@@ -292,7 +292,10 @@ permalink: /404.html
   var m = location.pathname.match(/^\/books\/[^\/]*_(\d+)\/?$/);
   if (!m) return;
   fetch('/assets/data/book-urls.json')
-    .then(function (r) { return r.json(); })
+    .then(function (r) {
+      if (!r.ok) throw new Error(r.status);
+      return r.json();
+    })
     .then(function (map) {
       var to = map[m[1]];
       if (to && to !== location.pathname) location.replace(to);

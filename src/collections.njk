@@ -304,7 +304,7 @@ eleventyComputed:
             {% if collectionConfig.intro %}
                 <div class="collection-intro">
                 {%- for para in collectionConfig.intro %}
-                    <p class="collection-description">{{ para | safe }}</p>
+                    <p class="collection-description">{{ para | sanitizeHtml | safe }}</p>
                 {%- endfor %}
                 </div>
             {% elif collectionConfig.description %}
@@ -320,9 +320,10 @@ eleventyComputed:
             {% if collectionConfig.sameAs %}
                 <p class="collection-same">Same books as <a href="{{ collectionConfig.sameAs.url }}">{{ collectionConfig.sameAs.title }}</a>.</p>
             {% endif %}
-            {% if collectionConfig.externalUrl %}
+            {% set safeExternalUrl = collectionConfig.externalUrl | safeUrl %}
+            {% if safeExternalUrl %}
                 <div>
-                    <a href="{{ collectionConfig.externalUrl }}" target="_blank" rel="noopener" class="collection-external">{{ collectionConfig.externalUrl | replace("https://", "") | replace("/", "") }}</a>
+                    <a href="{{ safeExternalUrl }}" target="_blank" rel="noopener noreferrer" class="collection-external">{{ safeExternalUrl | replace("https://", "") | replace("/", "") }}</a>
                 </div>
             {% endif %}
         </div>
@@ -345,7 +346,10 @@ eleventyComputed:
                 <div class="collection-section-head"><h2>Related Pages</h2></div>
                 <ul class="collection-related">
                     {% for link in collectionConfig.relatedLinks %}
-                        <li><a href="{{ link.url }}"{% if link.url[0] != "/" %} target="_blank" rel="noopener"{% endif %}>{{ link.label }}</a>{% if link.source %}<span class="source">{{ link.source }}</span>{% endif %}</li>
+                        {% set safeLinkUrl = link.url | safeUrl %}
+                        {% if safeLinkUrl %}
+                        <li><a href="{{ safeLinkUrl }}"{% if safeLinkUrl[0] != "/" %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ link.label }}</a>{% if link.source %}<span class="source">{{ link.source }}</span>{% endif %}</li>
+                        {% endif %}
                     {% endfor %}
                 </ul>
             </section>

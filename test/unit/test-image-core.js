@@ -8,6 +8,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const sharp = require('sharp');
 const { createFixtures } = require('../helpers/fixtures');
 
 const {
@@ -271,37 +272,36 @@ describe('Image Core Utilities', function() {
       }
     });
 
-    it('should check image dimensions if image-size available', async function() {
-      // Create a minimal valid 1x1 PNG that image-size can read
-      const pngData = Buffer.from([
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, // PNG signature
-        0x00, 0x00, 0x00, 0x0D, // IHDR length
-        0x49, 0x48, 0x44, 0x52, // IHDR
-        0x00, 0x00, 0x00, 0x01, // width: 1
-        0x00, 0x00, 0x00, 0x01, // height: 1
-        0x08, 0x06, 0x00, 0x00, 0x00, // bit depth, color, compression, filter, interlace
-        0x1F, 0x15, 0xC4, 0x89, // CRC
-        0x00, 0x00, 0x00, 0x0A, // IDAT length
-        0x49, 0x44, 0x41, 0x54, // IDAT
-        0x78, 0x9C, 0x62, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01,
-        0x0D, 0x0A, 0x2D, 0xB4, // CRC
-        0x00, 0x00, 0x00, 0x00, // IEND length
-        0x49, 0x45, 0x4E, 0x44, // IEND
-        0xAE, 0x42, 0x60, 0x82  // CRC
-      ]);
+    it('should populate image dimensions via sharp and warn on small images', async function() {
+      const tempDir = fixtures.createTempDir();
 
-      const testFile = fixtures.createTempFile('tiny.png', pngData);
-      const result = await validateImage(testFile);
+      const tinyFile = path.join(tempDir, 'tiny.png');
+      await sharp({
+        create: { width: 10, height: 12, channels: 3, background: { r: 255, g: 0, b: 0 } }
+      }).png().toFile(tinyFile);
+      fixtures.tempFiles.push(tinyFile);
 
-      // If image-size is available, should have dimensions (lines 188-194)
-      if (result.stats.width !== undefined) {
-        assert.strictEqual(result.stats.width, 1);
-        assert.strictEqual(result.stats.height, 1);
-        assert.ok(
-          result.warnings.some(w => w.includes('Small dimensions')),
-          'Should warn about small dimensions'
-        );
-      }
+      const smallResult = await validateImage(tinyFile);
+      assert.strictEqual(smallResult.stats.width, 10);
+      assert.strictEqual(smallResult.stats.height, 12);
+      assert.ok(
+        smallResult.warnings.some(w => w.includes('Small dimensions')),
+        'Should warn about small dimensions'
+      );
+
+      const fullFile = path.join(tempDir, 'cover.jpg');
+      await sharp({
+        create: { width: 400, height: 600, channels: 3, background: { r: 29, g: 59, b: 110 } }
+      }).jpeg({ quality: 90 }).toFile(fullFile);
+      fixtures.tempFiles.push(fullFile);
+
+      const fullResult = await validateImage(fullFile);
+      assert.strictEqual(fullResult.stats.width, 400);
+      assert.strictEqual(fullResult.stats.height, 600);
+      assert.ok(
+        !fullResult.warnings.some(w => w.includes('Small dimensions')),
+        'Should not warn about small dimensions on a 400x600 image'
+      );
     });
   });
 

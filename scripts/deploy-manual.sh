@@ -1,9 +1,9 @@
 #!/bin/bash
 
 # Manual Deployment to GitHub Pages (bypasses GitHub Actions)
-# This pushes the built _site directory directly to gh-pages branch
+# Runs the full verification suite and pushes a clean copy of _site to gh-pages.
 
-set -e
+set -euo pipefail
 
 echo "🚀 Manual Deployment to GitHub Pages"
 echo "====================================="
@@ -27,6 +27,13 @@ if ! git diff-index --quiet HEAD --; then
     exit 1
 fi
 
+# Resolve remote URL from git configuration
+REMOTE_URL=$(git remote get-url origin)
+if [ -z "$REMOTE_URL" ]; then
+    echo "❌ Error: git remote 'origin' is not configured"
+    exit 1
+fi
+
 # Build the site
 echo "🔧 Building site..."
 npm run build
@@ -39,33 +46,33 @@ fi
 echo "✅ Build complete"
 echo ""
 
-# Copy manual book pages if they exist
-if [ -d "src/books/manual" ]; then
-    echo "📋 Copying manual book pages..."
-    cp -r src/books/manual/* _site/books/
-    echo "✅ Manual pages copied"
-    echo ""
-fi
+# Run verification checks before deploying
+echo "🧪 Running pre-deploy verification checks..."
+SITE_DIR=_site npm test
+node scripts/validate-design-system.js
+node scripts/validate-jsonld.js
+node scripts/verify-views.js
+npm audit --audit-level=high
+echo "✅ All verification checks passed"
+echo ""
 
-# Deploy to gh-pages branch
+# Deploy from a clean temporary copy so _site/.git is never created or left behind
 echo "📤 Deploying to gh-pages branch..."
+DEPLOY_DIR=$(mktemp -d)
+trap 'rm -rf "$DEPLOY_DIR"' EXIT
 
-cd _site
+cp -a _site/. "$DEPLOY_DIR/"
 
-# Initialize git if needed
-if [ ! -d ".git" ]; then
-    git init
-    git remote add origin https://github.com/Mediaeater/Hudson_Street_Library.git
-fi
+(
+    cd "$DEPLOY_DIR"
+    git init -q
+    git remote add origin "$REMOTE_URL"
+    git add -A
+    git commit -q -m "Deploy: $(date -u +'%Y-%m-%d %H:%M:%S UTC')"
 
-git add -A
-git commit -m "Deploy: $(date -u +'%Y-%m-%d %H:%M:%S UTC')" || echo "No changes to commit"
-
-# Force push to gh-pages
-echo "🚀 Pushing to gh-pages..."
-git push origin HEAD:gh-pages --force
-
-cd ..
+    echo "🚀 Pushing to gh-pages..."
+    git push origin HEAD:gh-pages --force
+)
 
 echo ""
 echo "✅ Deployment complete!"

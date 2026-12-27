@@ -10,10 +10,11 @@
 const { describe, it, before, after } = require('mocha');
 const assert = require('assert');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const CSVHandler = require('../../scripts/utils/csv-handler');
 
-// Resolve the base directory that createBackup uses internally
+// Resolve the default base directory that createBackup enforces
 const BASE_DIR = path.resolve(__dirname, '../../src/_data');
 
 describe('CSV Security', function () {
@@ -23,25 +24,19 @@ describe('CSV Security', function () {
   // ---------------------------------------------------------------
   describe('Path Traversal Protection - createBackup', function () {
 
-    // We need an actual file inside src/_data to test the happy path.
-    const validFile = path.join(BASE_DIR, '_test_backup_source.csv');
+    // Use an isolated temp directory for happy-path tests so we never write
+    // throwaway files into the live src/_data/ directory.
+    let tmpDir;
+    let validFile;
 
     before(function () {
-      // Create a small throwaway CSV so copyFileSync succeeds
-      if (!fs.existsSync(BASE_DIR)) {
-        fs.mkdirSync(BASE_DIR, { recursive: true });
-      }
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'csv-sec-'));
+      validFile = path.join(tmpDir, '_test_backup_source.csv');
       fs.writeFileSync(validFile, 'id,title\n1,Test Book\n');
     });
 
     after(function () {
-      // Clean up the source file and any backups created during tests
-      const files = fs.readdirSync(BASE_DIR);
-      files.forEach(f => {
-        if (f.startsWith('_test_backup_source')) {
-          fs.unlinkSync(path.join(BASE_DIR, f));
-        }
-      });
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     });
 
     it('should reject an absolute path outside the data directory', function () {
@@ -77,8 +72,8 @@ describe('CSV Security', function () {
       );
     });
 
-    it('should allow a valid path inside the data directory', function () {
-      const backupPath = CSVHandler.createBackup(validFile);
+    it('should allow a valid path inside the allowed directory', function () {
+      const backupPath = CSVHandler.createBackup(validFile, { allowedDir: tmpDir });
 
       // Backup file should exist
       assert.ok(fs.existsSync(backupPath), 'Backup file was not created');
@@ -86,16 +81,16 @@ describe('CSV Security', function () {
       // Backup path should contain the timestamp pattern
       assert.ok(backupPath.includes('_backup_'), 'Backup filename missing timestamp');
 
-      // Backup should be inside the base directory
+      // Backup should be inside the allowed directory
       const resolvedBackup = path.resolve(backupPath);
       assert.ok(
-        resolvedBackup.startsWith(BASE_DIR + path.sep),
+        resolvedBackup.startsWith(path.resolve(tmpDir) + path.sep),
         'Backup was created outside the allowed directory'
       );
     });
 
     it('should create a backup whose content matches the original', function () {
-      const backupPath = CSVHandler.createBackup(validFile);
+      const backupPath = CSVHandler.createBackup(validFile, { allowedDir: tmpDir });
       const original = fs.readFileSync(validFile, 'utf8');
       const backup = fs.readFileSync(backupPath, 'utf8');
       assert.strictEqual(original, backup);

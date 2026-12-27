@@ -27,12 +27,85 @@ const BOOKS_SCHEMA = {
 
 class CSVHandler {
     /**
+     * Acquire a lightweight exclusive lockfile (`${filePath}.lock`) around
+     * read-modify-write and write operations. Retries briefly if another writer
+     * holds the lock and breaks stale locks older than 30 seconds. Always
+     * removes the lockfile in `finally`.
+     * @param {string} filePath
+     * @param {Function} fn
+     * @returns {Promise<*>}
+     */
+    static async withFileLock(filePath, fn) {
+        const lockPath = `${filePath}.lock`;
+        const STALE_MS = 30000;
+        const TIMEOUT_MS = 30000;
+        const RETRY_MS = 25;
+        const deadline = Date.now() + TIMEOUT_MS;
+
+        let acquired = false;
+        while (!acquired) {
+            try {
+                const fd = fs.openSync(lockPath, 'wx');
+                try {
+                    fs.writeSync(fd, `${process.pid}\n`);
+                } finally {
+                    fs.closeSync(fd);
+                }
+                acquired = true;
+            } catch (err) {
+                if (err.code !== 'EEXIST') {
+                    throw err;
+                }
+                try {
+                    const stat = fs.statSync(lockPath);
+                    if (Date.now() - stat.mtimeMs > STALE_MS) {
+                        try { fs.unlinkSync(lockPath); } catch { /* raced with another cleaner */ }
+                        continue;
+                    }
+                } catch {
+                    // Lock vanished between openSync and statSync; retry immediately
+                    continue;
+                }
+                if (Date.now() >= deadline) {
+                    throw new Error(`Timed out waiting for file lock: ${lockPath}`);
+                }
+                await new Promise(resolve => setTimeout(resolve, RETRY_MS));
+            }
+        }
+
+        try {
+            return await fn();
+        } finally {
+            try { fs.unlinkSync(lockPath); } catch { /* ignore */ }
+        }
+    }
+
+    /**
+     * Check whether a read() / readBooks() result encountered fatal, parse,
+     * recovery, skipped, or invalid-row errors that make overwriting unsafe.
+     * @param {Object} readResult
+     * @returns {boolean}
+     */
+    static hasReadErrors(readResult) {
+        if (!readResult) return true;
+        if (readResult.stats && readResult.stats.invalidRows > 0) return true;
+        if (
+            Array.isArray(readResult.errors) &&
+            readResult.errors.some(e => ['fatal', 'error', 'recovery', 'skipped'].includes(e.type))
+        ) {
+            return true;
+        }
+        return false;
+    }
+
+    /**
      * Read and parse CSV file with error recovery
      * @param {string} filePath - Path to CSV file
-     * @param {Object} options - CSV parse options
+     * @param {Object} options - CSV parse options (strict: false by default)
      * @returns {Promise<{data: Array, errors: Array, stats: Object}>} Parsed data with error information
      */
     static async read(filePath, options = {}) {
+        const { strict = false, ...parseOptions } = options;
         const defaultOptions = {
             columns: true,
             skip_empty_lines: true,
@@ -40,7 +113,7 @@ class CSVHandler {
             relax_column_count: true,
             quote: '"',
             escape: '"',
-            ...options
+            ...parseOptions
         };
 
         const result = {
@@ -97,8 +170,12 @@ class CSVHandler {
                     resolve(result);
                 })
                 .on('error', (error) => {
+                    if (strict) {
+                        reject(error);
+                        return;
+                    }
                     // Try to recover from corrupted CSV
-                    this.recoverFromCorruption(filePath, options)
+                    this.recoverFromCorruption(filePath, parseOptions)
                         .then(recoveredResult => {
                             recoveredResult.errors.unshift({
                                 type: 'recovery',
@@ -112,13 +189,42 @@ class CSVHandler {
     }
 
     /**
-     * Write data to CSV file with backup and validation
+     * Write data to CSV file with backup, validation, and file locking
      * @param {string} filePath - Output file path
      * @param {Array} data - Data to write
      * @param {Object} options - CSV stringify options
      * @returns {Promise<{success: boolean, backup?: string, errors: Array}>}
      */
     static async write(filePath, data, options = {}) {
+        const { _lockHeld = false, ...restOptions } = options;
+        const doWrite = () => this._writeUnlocked(filePath, data, restOptions);
+
+        if (_lockHeld) {
+            return doWrite();
+        }
+
+        // Validate early before creating directories or lockfiles
+        const validation = this.validateDataForWrite(data);
+        if (!validation.valid) {
+            return { success: false, errors: validation.errors };
+        }
+
+        const dir = path.dirname(filePath);
+        if (!fs.existsSync(dir)) {
+            fs.mkdirSync(dir, { recursive: true });
+        }
+
+        try {
+            return await this.withFileLock(filePath, doWrite);
+        } catch (error) {
+            return { success: false, errors: [`Lock error: ${error.message}`] };
+        }
+    }
+
+    /**
+     * Internal write implementation (caller must hold file lock).
+     */
+    static async _writeUnlocked(filePath, data, options = {}) {
         const { allowedDir, ...stringifyOpts } = options;
         const defaultOptions = {
             header: true,
@@ -212,48 +318,55 @@ class CSVHandler {
                 return result;
             }
 
-            const content = fs.readFileSync(filePath, 'utf8');
-            if (!content.trim()) {
-                result.errors.push('CSV is empty; cannot determine columns');
+            return await this.withFileLock(filePath, () => {
+                if (!fs.existsSync(filePath)) {
+                    result.errors.push(`File not found: ${filePath}`);
+                    return result;
+                }
+
+                const content = fs.readFileSync(filePath, 'utf8');
+                if (!content.trim()) {
+                    result.errors.push('CSV is empty; cannot determine columns');
+                    return result;
+                }
+
+                // Canonical column order is the file's header line. Aligning to it
+                // keeps the appended row structurally identical to existing rows.
+                const nl = content.indexOf('\n');
+                const headerLine = (nl === -1 ? content : content.slice(0, nl)).replace(/\r$/, '');
+                const headers = parseSync(headerLine, { columns: false, relax_column_count: true, bom: true })[0];
+                if (!headers || headers.length === 0) {
+                    result.errors.push('Could not parse CSV header row');
+                    return result;
+                }
+
+                const row = headers.map((h) => {
+                    const v = record[h];
+                    if (v === undefined || v === null) return '';
+                    return this.sanitizeCSVField(String(v));
+                });
+
+                // Back up before mutating, matching write()'s safety policy.
+                const backupOpts = options.allowedDir ? { allowedDir: options.allowedDir } : {};
+                result.backup = this.createBackup(filePath, backupOpts);
+
+                // Serialize only the new row. quoted + quoted_empty:false reproduces
+                // the existing format (quoted non-empty, bare empties) so no other
+                // row is touched.
+                const line = stringifySync([row], {
+                    header: false,
+                    quoted: true,
+                    quoted_empty: false,
+                    escape: '"'
+                });
+
+                const prefix = content.endsWith('\n') ? '' : '\n';
+                fs.appendFileSync(filePath, prefix + line);
+
+                result.success = true;
+                result.columns = headers.length;
                 return result;
-            }
-
-            // Canonical column order is the file's header line. Aligning to it
-            // keeps the appended row structurally identical to existing rows.
-            const nl = content.indexOf('\n');
-            const headerLine = (nl === -1 ? content : content.slice(0, nl)).replace(/\r$/, '');
-            const headers = parseSync(headerLine, { columns: false, relax_column_count: true, bom: true })[0];
-            if (!headers || headers.length === 0) {
-                result.errors.push('Could not parse CSV header row');
-                return result;
-            }
-
-            const row = headers.map((h) => {
-                const v = record[h];
-                if (v === undefined || v === null) return '';
-                return this.sanitizeCSVField(String(v));
             });
-
-            // Back up before mutating, matching write()'s safety policy.
-            const backupOpts = options.allowedDir ? { allowedDir: options.allowedDir } : {};
-            result.backup = this.createBackup(filePath, backupOpts);
-
-            // Serialize only the new row. quoted + quoted_empty:false reproduces
-            // the existing format (quoted non-empty, bare empties) so no other
-            // row is touched.
-            const line = stringifySync([row], {
-                header: false,
-                quoted: true,
-                quoted_empty: false,
-                escape: '"'
-            });
-
-            const prefix = content.endsWith('\n') ? '' : '\n';
-            fs.appendFileSync(filePath, prefix + line);
-
-            result.success = true;
-            result.columns = headers.length;
-            return result;
         } catch (error) {
             result.errors.push(`Append error: ${error.message}`);
             return result;
@@ -261,7 +374,7 @@ class CSVHandler {
     }
 
     /**
-     * Stream process large CSV files
+     * Stream process large CSV files sequentially with proper backpressure
      * @param {string} filePath - Path to CSV file
      * @param {Function} processRow - Function to process each row (can be async)
      * @param {Object} options - CSV parse options
@@ -274,48 +387,23 @@ class CSVHandler {
             ...options
         };
 
-        return new Promise((resolve, reject) => {
-            let rowCount = 0;
-            let pendingOperations = 0;
-            let streamEnded = false;
-            const parser = parse(defaultOptions);
-            const stream = fs.createReadStream(filePath);
+        const readStream = fs.createReadStream(filePath);
+        const parser = parse(defaultOptions);
+        readStream.on('error', (err) => parser.destroy(err));
+        const piped = readStream.pipe(parser);
 
-            const checkComplete = () => {
-                if (streamEnded && pendingOperations === 0) {
-                    resolve(rowCount);
-                }
-            };
-
-            parser.on('data', async (record) => {
+        let rowCount = 0;
+        try {
+            for await (const record of piped) {
                 rowCount++;
-                pendingOperations++;
-                parser.pause(); // Pause to handle async processing
-
-                try {
-                    await processRow(record, rowCount);
-                } catch (error) {
-                    stream.destroy();
-                    parser.destroy();
-                    reject(error);
-                    return;
-                } finally {
-                    pendingOperations--;
-                    parser.resume(); // Resume after processing
-                    checkComplete();
-                }
-            });
-
-            parser.on('end', () => {
-                streamEnded = true;
-                checkComplete();
-            });
-
-            parser.on('error', reject);
-            stream.on('error', reject);
-
-            stream.pipe(parser);
-        });
+                await processRow(record, rowCount);
+            }
+        } catch (error) {
+            readStream.destroy();
+            parser.destroy();
+            throw error;
+        }
+        return rowCount;
     }
 
     /**
@@ -347,8 +435,11 @@ class CSVHandler {
      * @param {Function} filterFn - Filter function
      */
     static async filter(inputPath, outputPath, filterFn, options = {}) {
-        const { data } = await this.read(inputPath);
-        const filtered = data.filter(filterFn);
+        const readResult = await this.read(inputPath);
+        if (this.hasReadErrors(readResult)) {
+            throw new Error(`Filter aborted: source CSV has read/parse errors (${readResult.stats.invalidRows} invalid rows)`);
+        }
+        const filtered = readResult.data.filter(filterFn);
         const writeResult = await this.write(outputPath, filtered, options);
         if (!writeResult.success) {
             throw new Error(`Filter write failed: ${writeResult.errors.join('; ')}`);
@@ -548,9 +639,19 @@ class CSVHandler {
             return result;
         }
 
-        // Check if all records have the same structure
+        // Check if all records are non-null objects with the same structure
+        if (!data[0] || typeof data[0] !== 'object' || Array.isArray(data[0])) {
+            result.valid = false;
+            result.errors.push('Record 1 must be a non-null object');
+            return result;
+        }
+
         const firstRecordKeys = Object.keys(data[0]).sort();
         for (let i = 1; i < data.length; i++) {
+            if (!data[i] || typeof data[i] !== 'object' || Array.isArray(data[i])) {
+                result.errors.push(`Record ${i + 1} must be a non-null object`);
+                continue;
+            }
             const currentKeys = Object.keys(data[i]).sort();
             if (JSON.stringify(firstRecordKeys) !== JSON.stringify(currentKeys)) {
                 result.errors.push(`Record ${i + 1} has different structure than first record`);
@@ -603,7 +704,14 @@ class CSVHandler {
             ? `catalog_${path.basename(resolvedPath, '.csv')}_backup_`
             : `${path.basename(resolvedPath, '.csv')}_backup_`;
         const backupDir = isWing ? path.join(path.dirname(dir), 'backups', 'writes') : dir;
-        const backupPath = path.join(backupDir, `${stem}${timestamp}.csv`);
+        fs.mkdirSync(backupDir, { recursive: true });
+
+        let backupPath = path.join(backupDir, `${stem}${timestamp}.csv`);
+        let seq = 1;
+        while (fs.existsSync(backupPath)) {
+            backupPath = path.join(backupDir, `${stem}${timestamp}-${process.pid}-${seq}.csv`);
+            seq++;
+        }
 
         // Validate the generated backup path as well
         const resolvedBackup = path.resolve(backupPath);
@@ -611,7 +719,6 @@ class CSVHandler {
             throw new Error('Security: Invalid backup path generated');
         }
 
-        fs.mkdirSync(backupDir, { recursive: true });
         fs.copyFileSync(filePath, backupPath);
         this.pruneBackups(backupDir, stem);
         return backupPath;
@@ -627,15 +734,15 @@ class CSVHandler {
 
     /**
      * Delete all but the newest KEEP_BACKUPS backups of one file. Only names of
-     * the exact form `<stem><timestamp>.csv` count, so a hand-named copy
-     * (`..._backup_before_cleanup.csv`) is never touched.
+     * the exact form `<stem><timestamp>.csv` (with optional collision suffix)
+     * count, so a hand-named copy (`..._backup_before_cleanup.csv`) is never touched.
      * @param {string} backupDir - Directory the backups are in
      * @param {string} stem - File name up to and including `_backup_`
      * @param {number} [keep] - How many to keep
      * @returns {string[]} - Names of the files removed
      */
     static pruneBackups(backupDir, stem, keep = this.KEEP_BACKUPS) {
-        const stamp = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.csv$/;
+        const stamp = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(?:-\d+-\d+)?\.csv$/;
         const all = fs.readdirSync(backupDir)
             .filter(name => name.startsWith(stem) && stamp.test(name.slice(stem.length)))
             .sort();
@@ -666,7 +773,8 @@ class CSVHandler {
         };
 
         try {
-            // Try reading line by line and skip problematic lines
+            // Try reading record by record, buffering multiline quoted fields
+            // so valid embedded newlines aren't shredded.
             const content = fs.readFileSync(filePath, 'utf8');
             const lines = content.split('\n');
 
@@ -686,15 +794,20 @@ class CSVHandler {
                 throw new Error('Cannot parse header line');
             }
 
-            // Process remaining lines
-            for (let i = 1; i < lines.length; i++) {
-                const line = lines[i].trim();
-                if (!line) continue;
+            // Group lines into logical records based on balanced quote counts
+            const MAX_MULTILINE_LINES = 50;
+            let buffer = '';
+            let bufferLines = 0;
+            let startRow = 0;
+
+            const flushRecord = (rawRecord, rowNum) => {
+                const trimmed = rawRecord.trim();
+                if (!trimmed) return;
 
                 result.stats.totalRows++;
 
                 try {
-                    const parsedLine = parseSync(line, { columns: false, relax_column_count: true })[0];
+                    const parsedLine = parseSync(trimmed, { columns: false, relax_column_count: true })[0];
 
                     // Create record object
                     const record = {};
@@ -703,7 +816,7 @@ class CSVHandler {
                     });
 
                     // Validate and clean
-                    const cleanRecord = this.validateAndCleanRecord(record, i + 1);
+                    const cleanRecord = this.validateAndCleanRecord(record, rowNum);
                     result.data.push(cleanRecord.record);
 
                     if (cleanRecord.corrected) {
@@ -713,7 +826,7 @@ class CSVHandler {
 
                     if (cleanRecord.warnings.length > 0) {
                         result.errors.push({
-                            row: i + 1,
+                            row: rowNum,
                             type: 'warning',
                             warnings: cleanRecord.warnings
                         });
@@ -721,12 +834,39 @@ class CSVHandler {
                 } catch (lineError) {
                     result.stats.invalidRows++;
                     result.errors.push({
-                        row: i + 1,
+                        row: rowNum,
                         type: 'skipped',
                         message: `Skipped corrupted line: ${lineError.message}`,
-                        line: line.substring(0, 100) + (line.length > 100 ? '...' : '')
+                        line: trimmed.substring(0, 100) + (trimmed.length > 100 ? '...' : '')
                     });
                 }
+            };
+
+            // Process remaining lines
+            for (let i = 1; i < lines.length; i++) {
+                const rawLine = lines[i];
+                if (!buffer && !rawLine.trim()) continue;
+
+                if (!buffer) {
+                    startRow = i + 1;
+                    buffer = rawLine;
+                    bufferLines = 1;
+                } else {
+                    buffer += '\n' + rawLine;
+                    bufferLines++;
+                }
+
+                const quoteCount = (buffer.match(/"/g) || []).length;
+                const quotesBalanced = quoteCount % 2 === 0;
+                if (quotesBalanced || bufferLines >= MAX_MULTILINE_LINES || i === lines.length - 1) {
+                    flushRecord(buffer, startRow);
+                    buffer = '';
+                    bufferLines = 0;
+                }
+            }
+
+            if (buffer) {
+                flushRecord(buffer, startRow);
             }
 
             return result;
@@ -781,10 +921,13 @@ class CSVHandler {
     static resolveCatalogFile(identifier, csvPath = null) {
         if (csvPath) return csvPath;
         const fallback = path.join(__dirname, '../../src/_data/catalog/art.csv');
+        const { fileForIdentifier, CatalogError } = require('./catalog');
         try {
-            const { fileForIdentifier } = require('./catalog');
             return fileForIdentifier(identifier)?.file || fallback;
         } catch (err) {
+            if (err instanceof CatalogError || err?.name === 'CatalogError') {
+                throw err;
+            }
             return fallback;
         }
     }
@@ -798,48 +941,60 @@ class CSVHandler {
      */
     static async updateBook(identifier, updates, csvPath = null, options = {}) {
         const booksPath = this.resolveCatalogFile(identifier, csvPath);
-        const readResult = await this.readBooks(booksPath);
+        return this.withFileLock(booksPath, async () => {
+            const readResult = await this.readBooks(booksPath);
 
-        // Find the book to update (accept numeric IDs and hyphenated/lowercase ISBNs)
-        const wantId = String(identifier);
-        const wantIsbn = wantId.toUpperCase().replace(/[^0-9A-Z]/g, '');
-        const bookIndex = readResult.data.findIndex(book =>
-            book.id === wantId || (wantIsbn && book.isbn_asin === wantIsbn)
-        );
-
-        if (bookIndex === -1) {
-            return {
-                success: false,
-                error: `Book not found with identifier: ${identifier}`
-            };
-        }
-
-        // Apply updates, restricted to columns the CSV already has. A stray
-        // key becomes a brand-new column on every row at write time — every
-        // catalogue file must stay exactly 37 columns.
-        const validColumns = new Set(Object.keys(readResult.data[bookIndex]));
-        const skippedKeys = Object.keys(updates).filter(key => !validColumns.has(key));
-        const originalBook = { ...readResult.data[bookIndex] };
-        Object.entries(updates).forEach(([key, value]) => {
-            if (validColumns.has(key)) {
-                readResult.data[bookIndex][key] = typeof value === 'string'
-                    ? this.sanitizeCSVField(value)
-                    : value;
+            if (this.hasReadErrors(readResult)) {
+                return {
+                    success: false,
+                    error: `Refusing to overwrite ${booksPath}: source CSV has read/parse errors`,
+                    errors: readResult.errors
+                };
             }
+
+            // Find the book to update (accept numeric IDs and hyphenated/lowercase ISBNs)
+            const wantId = String(identifier);
+            const wantIsbn = wantId.toUpperCase().replace(/[^0-9A-Z]/g, '');
+            const bookIndex = readResult.data.findIndex(book =>
+                book.id === wantId || (wantIsbn && book.isbn_asin === wantIsbn)
+            );
+
+            if (bookIndex === -1) {
+                return {
+                    success: false,
+                    error: `Book not found with identifier: ${identifier}`
+                };
+            }
+
+            // Apply updates, restricted to columns the CSV already has. A stray
+            // key becomes a brand-new column on every row at write time — every
+            // catalogue file must stay exactly 37 columns.
+            const validColumns = new Set(Object.keys(readResult.data[bookIndex]));
+            const skippedKeys = Object.keys(updates).filter(key => !validColumns.has(key));
+            const originalBook = { ...readResult.data[bookIndex] };
+            Object.entries(updates).forEach(([key, value]) => {
+                if (validColumns.has(key)) {
+                    readResult.data[bookIndex][key] = typeof value === 'string'
+                        ? this.sanitizeCSVField(value)
+                        : value;
+                }
+            });
+
+            // Write back to file (lock already held)
+            const writeOpts = options.allowedDir
+                ? { allowedDir: options.allowedDir, _lockHeld: true }
+                : { _lockHeld: true };
+            const writeResult = await this.write(booksPath, readResult.data, writeOpts);
+
+            return {
+                success: writeResult.success,
+                errors: writeResult.errors,
+                skippedKeys,
+                backup: writeResult.backup,
+                originalBook,
+                updatedBook: readResult.data[bookIndex]
+            };
         });
-
-        // Write back to file
-        const writeOpts = options.allowedDir ? { allowedDir: options.allowedDir } : {};
-        const writeResult = await this.write(booksPath, readResult.data, writeOpts);
-
-        return {
-            success: writeResult.success,
-            errors: writeResult.errors,
-            skippedKeys,
-            backup: writeResult.backup,
-            originalBook,
-            updatedBook: readResult.data[bookIndex]
-        };
     }
 
     /**
@@ -881,62 +1036,79 @@ class CSVHandler {
             csvPath = byFile.keys().next().value || null;
         }
         const booksPath = csvPath || path.join(__dirname, '../../src/_data/catalog/art.csv');
-        const readResult = await this.readBooks(booksPath);
 
-        const results = {
-            successful: 0,
-            failed: 0,
-            errors: [],
-            updatedBooks: []
-        };
+        return this.withFileLock(booksPath, async () => {
+            const readResult = await this.readBooks(booksPath);
 
-        // Apply all updates
-        for (const update of updates) {
-            const wantId = String(update.identifier);
-            const wantIsbn = wantId.toUpperCase().replace(/[^0-9A-Z]/g, '');
-            const bookIndex = readResult.data.findIndex(book =>
-                book.id === wantId || (wantIsbn && book.isbn_asin === wantIsbn)
-            );
-
-            if (bookIndex === -1) {
-                results.failed++;
-                results.errors.push(`Book not found: ${update.identifier}`);
-                continue;
+            if (this.hasReadErrors(readResult)) {
+                return {
+                    success: false,
+                    writeSuccess: false,
+                    successful: 0,
+                    failed: updates.length,
+                    error: `Refusing to overwrite ${booksPath}: source CSV has read/parse errors`,
+                    errors: readResult.errors.map(e => e.message || JSON.stringify(e)),
+                    updatedBooks: []
+                };
             }
 
-            // Same column guard as updateBook: never introduce new columns.
-            const validColumns = new Set(Object.keys(readResult.data[bookIndex]));
-            const skipped = Object.keys(update.updates).filter(key => !validColumns.has(key));
-            if (skipped.length > 0) {
-                results.errors.push(`Skipped unknown columns for ${update.identifier}: ${skipped.join(', ')}`);
-            }
-            const originalBook = { ...readResult.data[bookIndex] };
-            Object.entries(update.updates).forEach(([key, value]) => {
-                if (validColumns.has(key)) {
-                    readResult.data[bookIndex][key] = typeof value === 'string'
-                        ? this.sanitizeCSVField(value)
-                        : value;
+            const results = {
+                successful: 0,
+                failed: 0,
+                errors: [],
+                updatedBooks: []
+            };
+
+            // Apply all updates
+            for (const update of updates) {
+                const wantId = String(update.identifier);
+                const wantIsbn = wantId.toUpperCase().replace(/[^0-9A-Z]/g, '');
+                const bookIndex = readResult.data.findIndex(book =>
+                    book.id === wantId || (wantIsbn && book.isbn_asin === wantIsbn)
+                );
+
+                if (bookIndex === -1) {
+                    results.failed++;
+                    results.errors.push(`Book not found: ${update.identifier}`);
+                    continue;
                 }
-            });
 
-            results.successful++;
-            results.updatedBooks.push({
-                identifier: update.identifier,
-                original: originalBook,
-                updated: readResult.data[bookIndex]
-            });
-        }
+                // Same column guard as updateBook: never introduce new columns.
+                const validColumns = new Set(Object.keys(readResult.data[bookIndex]));
+                const skipped = Object.keys(update.updates).filter(key => !validColumns.has(key));
+                if (skipped.length > 0) {
+                    results.errors.push(`Skipped unknown columns for ${update.identifier}: ${skipped.join(', ')}`);
+                }
+                const originalBook = { ...readResult.data[bookIndex] };
+                Object.entries(update.updates).forEach(([key, value]) => {
+                    if (validColumns.has(key)) {
+                        readResult.data[bookIndex][key] = typeof value === 'string'
+                            ? this.sanitizeCSVField(value)
+                            : value;
+                    }
+                });
 
-        // Write back to file if any updates were successful
-        if (results.successful > 0) {
-            const writeOpts = options.allowedDir ? { allowedDir: options.allowedDir } : {};
-            const writeResult = await this.write(booksPath, readResult.data, writeOpts);
-            results.writeSuccess = writeResult.success;
-            results.writeErrors = writeResult.errors;
-            results.backup = writeResult.backup;
-        }
+                results.successful++;
+                results.updatedBooks.push({
+                    identifier: update.identifier,
+                    original: originalBook,
+                    updated: readResult.data[bookIndex]
+                });
+            }
 
-        return results;
+            // Write back to file if any updates were successful (lock already held)
+            if (results.successful > 0) {
+                const writeOpts = options.allowedDir
+                    ? { allowedDir: options.allowedDir, _lockHeld: true }
+                    : { _lockHeld: true };
+                const writeResult = await this.write(booksPath, readResult.data, writeOpts);
+                results.writeSuccess = writeResult.success;
+                results.writeErrors = writeResult.errors;
+                results.backup = writeResult.backup;
+            }
+
+            return results;
+        });
     }
 
     /**

@@ -36,7 +36,7 @@ description: Books from the physical library newly catalogued for the online col
 
                 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 max-w-6xl mx-auto">
 
-{% set cataloguedBooks = books | inWing(wing) | recentlyCatalogued %}
+{% set cataloguedBooks = books | inWing(wing) | recentlyCatalogued(120) %}
 {% if cataloguedBooks.length == 0 %}
                     <div class="col-span-full text-center py-12">
                         <p class="text-neutral-600">No recently catalogued books. Check back as we continue digitizing the collection.</p>
@@ -48,6 +48,8 @@ description: Books from the physical library newly catalogued for the online col
                         <div class="book-cover-tile">
                             <img src="{{ book | generateCoverPath }}"
                                  alt="Cover of {{ book.title }}"
+                                 loading="lazy"
+                                 decoding="async"
                                  onerror="this.onerror=null; this.src='/assets/images/placeholder-book.svg';">
                         </div>
                         <div class="p-6 flex flex-col flex-1">
@@ -58,8 +60,9 @@ description: Books from the physical library newly catalogued for the online col
                             </div>
                             <div class="book-metadata space-y-2 text-sm text-neutral-600">
                                 {% if book.publisher or book.publication_year %}
+                                {% set safePublisherUrl = book.publisher_url | safeUrl %}
                                 <p><span class="font-semibold">Imprint:</span>
-                                {% if book.publisher_url %}<a href="{{ book.publisher_url }}" target="_blank" class="text-primary-700 hover:underline" title="{{ book.publisher_url | replace("https://", "") | replace("http://", "") | replace("www.", "") | removeTrailingSlash }}">{{ book.publisher }}</a>{% else %}{{ book.publisher }}{% endif %}{% if book.publication_year %}, {{ book.publication_year }}{% endif %}.
+                                {% if safePublisherUrl %}<a href="{{ safePublisherUrl }}" target="_blank" rel="noopener noreferrer" class="text-primary-700 hover:underline" title="{{ safePublisherUrl | replace("https://", "") | replace("http://", "") | replace("www.", "") | removeTrailingSlash }}">{{ book.publisher }}</a>{% else %}{{ book.publisher }}{% endif %}{% if book.publication_year %}, {{ book.publication_year }}{% endif %}.
                                 </p>
                                 {% endif %}
                                 {% if book.page_count or book.height_cm or book.width_cm %}
@@ -90,6 +93,8 @@ description: Books from the physical library newly catalogued for the online col
                 </div>
 
                 <div class="text-center mt-12">
+                    <p class="text-sm text-neutral-600 mb-6">Showing the 120 most recently catalogued titles. <a href="/search/" class="font-bold text-primary-700 hover:underline">Search the full catalogue</a> to browse all holdings.</p>
+                    <a href="/search/" class="inline-block border border-primary-700 text-primary-700 px-6 py-3 hover:bg-primary-700 hover:text-white transition-all rounded-xs font-medium mr-4">Search Full Catalogue</a>
                     <a href="/collections/recently_added.html" class="inline-block border border-primary-700 text-primary-700 px-6 py-3 hover:bg-primary-700 hover:text-white transition-all rounded-xs font-medium mr-4">View Recently Added</a>
                     <a href="/collection-explore.html" class="inline-block border border-primary-700 text-primary-700 px-6 py-3 hover:bg-primary-700 hover:text-white transition-all rounded-xs font-medium">Browse Curated Collections</a>
                 </div>

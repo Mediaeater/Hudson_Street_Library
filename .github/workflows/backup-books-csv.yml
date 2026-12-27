@@ -2,15 +2,10 @@ name: Backup catalogue CSVs
 
 # The entire site is generated from the catalogue CSVs: one
 # src/_data/catalog/<wing>.csv per wing (art.csv is the art wing), declared in
-# src/_data/wings.json. This workflow keeps durable, GitHub-hosted backups that
-# do not depend on any local machine:
-#   1. A validated, timestamped snapshot of each changed file is committed to
-#      csv-backups/ (catalog_<wing>_<stamp>.csv): permanent, browsable restore
-#      points in the repo history. Snapshots named books_<stamp>.csv are the
-#      art wing from before Oct 2026, when it was src/_data/books.csv; they
-#      keep their names and are never pruned.
-#   2. The current files are also uploaded as a workflow artifact with
-#      90-day retention (a fallback if the commit step is ever blocked).
+# src/_data/wings.json. This workflow validates the catalogue and uploads
+# durable, off-machine GitHub Actions artifacts (90-day retention) without
+# committing duplicate CSV snapshots into git history (which previously added
+# 616 MB of redundant copies on top of git's own history of src/_data/catalog/).
 
 on:
   # Back up whenever the catalog changes on the deployed branch.
@@ -18,16 +13,14 @@ on:
     branches: ["main"]
     paths:
       - "src/_data/catalog/*.csv"
-  # Daily safety net (only commits if the catalog actually changed).
+  # Daily safety net.
   schedule:
     - cron: "0 3 * * *"
   workflow_dispatch:
 
-# Allow the workflow to commit the snapshot back to the repo.
 permissions:
-  contents: write
+  contents: read
 
-# Never run two backups at once; never cancel an in-progress backup.
 concurrency:
   group: "books-csv-backup"
   cancel-in-progress: false
@@ -39,8 +32,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The "Commit snapshot" step pushes with this token, so it must persist.
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -56,75 +48,13 @@ jobs:
       - name: Validate catalogue CSVs
         run: node scripts/validate-csv-robust.js
 
-      # Always upload the current catalog as an artifact (guaranteed backup,
-      # even if the repo commit step is blocked by branch protection).
+      # Durable off-machine backup with 90-day retention (also works with
+      # branch protection enabled, since no bot push to main is required).
       - name: Upload catalogue artifact (90-day retention)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: catalogue-csv-backup
-          path: src/_data/catalog/*.csv
+          path: |
+            src/_data/catalog/*.csv
+            src/_data/wings.json
           retention-days: 90
-
-      # Create a new committed snapshot only when the catalog has actually
-      # changed since the most recent snapshot, so the daily schedule does
-      # not produce noise commits.
-      - name: Create snapshot if changed
-        id: snapshot
-        run: |
-          mkdir -p csv-backups
-          stamp=$(date -u +'%Y-%m-%d_%H%M%S')
-          created=false
-          # snapshot <source file> <prefix>: copy only if it differs from the
-          # most recent snapshot with that prefix.
-          snapshot() {
-            src="$1"; prefix="$2"
-            latest=$(ls -1 "csv-backups/${prefix}_"*.csv 2>/dev/null | sort | tail -1 || true)
-            if [ -n "$latest" ] && cmp -s "$src" "$latest"; then
-              echo "$src unchanged since $latest — no new snapshot needed."
-            else
-              cp "$src" "csv-backups/${prefix}_${stamp}.csv"
-              echo "Created snapshot csv-backups/${prefix}_${stamp}.csv"
-              created=true
-            fi
-          }
-          for f in src/_data/catalog/*.csv; do
-            [ -e "$f" ] || continue
-            snapshot "$f" "catalog_$(basename "$f" .csv)"
-          done
-          echo "created=$created" >> "$GITHUB_OUTPUT"
-
-      # Bound repository growth: keep the 90 most recent snapshots per file.
-      - name: Prune old snapshots
-        if: steps.snapshot.outputs.created == 'true'
-        run: |
-          for f in src/_data/catalog/*.csv; do
-            [ -e "$f" ] || continue
-            prefix="catalog_$(basename "$f" .csv)"
-            ls -1 "csv-backups/${prefix}_"*.csv 2>/dev/null | sort | head -n -90 | xargs -r rm -v
-          done
-
-      - name: Commit snapshot
-        if: steps.snapshot.outputs.created == 'true'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add csv-backups/
-          if git diff --cached --quiet; then
-            echo "Nothing to commit."
-          else
-            # [skip ci] prevents this backup-only commit from triggering a
-            # redundant site rebuild/deploy.
-            git commit -m "backup: snapshot catalogue CSVs ($(date -u +'%Y-%m-%d')) [skip ci]"
-            # main can move while this job runs (back-to-back pushes from a
-            # cover or add session). The concurrency group only serialises
-            # backups, not human pushes, so rebase onto the new tip and retry.
-            # The rebase is clean: this commit only adds/prunes csv-backups/.
-            for attempt in 1 2 3 4 5; do
-              if git push origin HEAD:main; then exit 0; fi
-              echo "Push rejected (attempt $attempt); rebasing onto origin/main."
-              git pull --rebase origin main
-              sleep $((attempt * 3))
-            done
-            echo "Push still rejected after 5 attempts." >&2
-            exit 1
-          fi

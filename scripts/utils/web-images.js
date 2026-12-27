@@ -22,6 +22,7 @@
  */
 const crypto = require('crypto');
 const fs = require('fs');
+const fsp = fs.promises;
 const os = require('os');
 const path = require('path');
 
@@ -85,7 +86,7 @@ async function shrinkImages(options) {
     const concurrency = Math.max(1, Number(opts.concurrency) || 1);
     const sharp = require('sharp');
 
-    fs.mkdirSync(opts.cacheDir, { recursive: true });
+    await fsp.mkdir(opts.cacheDir, { recursive: true });
     const settings = `e${opts.maxEdge}-b${opts.minBytes}-q${opts.jpegQuality}-s${opts.minSaving}`;
     const files = walk(opts.srcDir);
     const stats = { files: files.length, resized: 0, encoded: 0, unreadable: [], bytesBefore: 0, bytesAfter: 0 };
@@ -94,10 +95,12 @@ async function shrinkImages(options) {
     // never race on the same cache key / temp file.
     const inFlight = new Map();
 
+    const fileExists = p => fsp.access(p).then(() => true, () => false);
+
     const ensureCached = (cacheKey, input, ext, small, keep, workerId) => {
-        if (fs.existsSync(small) || fs.existsSync(keep)) return Promise.resolve({ ok: true });
         if (inFlight.has(cacheKey)) return inFlight.get(cacheKey);
         const p = (async () => {
+            if (await fileExists(small) || await fileExists(keep)) return { ok: true };
             let output = null;
             try {
                 output = await encode(sharp, input, opts, ext);
@@ -107,8 +110,8 @@ async function shrinkImages(options) {
             }
             const entry = output ? small : keep;
             const tmp = `${entry}.${process.pid}.${workerId}.tmp`;
-            fs.writeFileSync(tmp, output || '');
-            fs.renameSync(tmp, entry);
+            await fsp.writeFile(tmp, output || '');
+            await fsp.rename(tmp, entry);
             return { ok: true };
         })();
         inFlight.set(cacheKey, p);
@@ -121,7 +124,7 @@ async function shrinkImages(options) {
             const file = files[next++];
             const rel = path.relative(opts.srcDir, file);
             const target = path.join(opts.outDir, rel);
-            const input = fs.readFileSync(file);
+            const input = await fsp.readFile(file);
             stats.bytesBefore += input.length;
 
             const ext = path.extname(file).toLowerCase();
@@ -139,12 +142,13 @@ async function shrinkImages(options) {
                 continue;
             }
 
-            if (fs.existsSync(small)) {
+            const smallStat = await fsp.stat(small).catch(() => null);
+            if (smallStat) {
                 used.add(path.basename(small));
-                fs.mkdirSync(path.dirname(target), { recursive: true });
-                fs.copyFileSync(small, target);
+                await fsp.mkdir(path.dirname(target), { recursive: true });
+                await fsp.copyFile(small, target);
                 stats.resized++;
-                stats.bytesAfter += fs.statSync(small).size;
+                stats.bytesAfter += smallStat.size;
             } else {
                 used.add(path.basename(keep));
                 stats.bytesAfter += input.length;
@@ -153,8 +157,8 @@ async function shrinkImages(options) {
     };
     await Promise.all(Array.from({ length: concurrency }, (_, i) => worker(i)));
 
-    for (const name of fs.readdirSync(opts.cacheDir)) {
-        if (!used.has(name)) fs.rmSync(path.join(opts.cacheDir, name), { recursive: true, force: true });
+    for (const name of await fsp.readdir(opts.cacheDir)) {
+        if (!used.has(name)) await fsp.rm(path.join(opts.cacheDir, name), { recursive: true, force: true });
     }
     return stats;
 }

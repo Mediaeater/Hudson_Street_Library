@@ -25,11 +25,17 @@ jobs:
         with:
           persist-credentials: false
 
-      # Binary pinned by hand: Dependabot does not track the download URL.
+      # Binary and SHA-256 pinned by hand: Dependabot does not track the download URL.
       # GH_TOKEN enables the online audits (ref and SHA checks via the API).
       - name: Run zizmor
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          curl -sSfL "https://github.com/zizmorcore/zizmor/releases/download/v1.32.0/zizmor-x86_64-unknown-linux-gnu.tar.gz" | tar -xz zizmor
+          ZIZMOR_VERSION="v1.32.0"
+          ZIZMOR_SHA256="bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b"
+          curl -sSfL -o zizmor.tar.gz \
+            "https://github.com/zizmorcore/zizmor/releases/download/${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${ZIZMOR_SHA256}  zizmor.tar.gz" | sha256sum -c -
+          tar -xzf zizmor.tar.gz zizmor
+          rm -f zizmor.tar.gz
           ./zizmor --no-progress .

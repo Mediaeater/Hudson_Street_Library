@@ -49,7 +49,19 @@ if [ ! -d "$VENV" ]; then
 fi
 PY="$VENV/bin/python"
 
-[ -f "$ICC" ] || { echo "== output intent profile"; curl -sL -o "$ICC" "$ICC_URL"; }
+if [ ! -f "$ICC" ]; then
+  echo "== output intent profile"
+  ICC_TMP="${ICC}.tmp.$$"
+  trap 'rm -f "$ICC_TMP"' EXIT
+  curl -sfL -o "$ICC_TMP" "$ICC_URL"
+  if [ ! -s "$ICC_TMP" ] || [ "$(dd if="$ICC_TMP" bs=1 skip=36 count=4 2>/dev/null)" != "acsp" ]; then
+    echo "! downloaded ICC profile is empty or invalid (missing 'acsp' header signature)" >&2
+    rm -f "$ICC_TMP"
+    exit 1
+  fi
+  mv "$ICC_TMP" "$ICC"
+  trap - EXIT
+fi
 
 echo "== 1. geometry, out of the browser"
 "$PY" "$HERE/extract_geometry.py" "$URL" "$BUILD/geometry.json"

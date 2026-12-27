@@ -11,7 +11,6 @@
     <link rel="sitemap" type="application/xml" href="/sitemap.xml">
     <link rel="stylesheet" href="/assets/css/tailwind.css">
     <link rel="stylesheet" href="/assets/css/design-system.css">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@400;600;700&family=Crimson+Pro:wght@300;400;500;600;700&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&display=swap" rel="stylesheet">
@@ -384,7 +383,7 @@
         <p class="hero-subtitle">
             A curated collection of art, photography, zines, and ephemera.
         </p>
-        <a href="/static-demo/" class="hero-cta">Explore the Collection</a>
+        <a href="/search/" class="hero-cta">Explore the Collection</a>
     </div>
 </section>
 
@@ -416,7 +415,7 @@
             <p>
                 Our first publication explores the intersection of surveillance and photography through works from our collection. This compilation brings together critical essays alongside visual documentation examining how photography has both served surveillance and critiqued it.
             </p>
-            <a href="http://www.surveillanceindex.com/index/photographer"
+            <a href="https://www.surveillanceindex.com/index/photographer"
                target="_blank"
                rel="noopener noreferrer"
                class="publication-link">
@@ -477,14 +476,6 @@
                 <a href="mailto:info@hudsonstreetlibrary.com">info@hudsonstreetlibrary.com</a>
             </p>
         </div>
-        <div class="contact-item">
-            <h3>Follow</h3>
-            <div class="social-links">
-                <a href="#" aria-label="Instagram">
-                    <i class="fab fa-instagram"></i>
-                </a>
-            </div>
-        </div>
     </div>
 </section>
 
@@ -494,7 +485,9 @@
     // Smooth scroll for anchor links
     document.querySelectorAll('a[href^="#"]').forEach(anchor => {
         anchor.addEventListener('click', function(e) {
-            const target = document.querySelector(this.getAttribute('href'));
+            const href = this.getAttribute('href');
+            if (!href || href === '#') return;
+            const target = document.querySelector(href);
             if (target) {
                 e.preventDefault();
                 const headerHeight = document.querySelector('header')?.offsetHeight || 70;

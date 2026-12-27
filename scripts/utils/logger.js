@@ -14,14 +14,33 @@ const SENSITIVE_KEYS = [
   'cookie', 'session', 'credential', 'key', 'auth'
 ];
 
+// Tightened matcher for the generic 'key' entry so benign keys like cacheKey or
+// sortKey are preserved while secret/API/private/access/signing keys are redacted.
+const SENSITIVE_KEY_PATTERN = /^(?:key|(?:api|access|auth|client|dev|encrypt(?:ion)?|master|private|secret|sign(?:ing)?|ssh|gpg|pgp|tls|ssl)[_-]?key|.*[_-]api[_-]?key.*)$/i;
+
+function isSensitiveKey(key) {
+  const keyLower = String(key).toLowerCase();
+  return SENSITIVE_KEYS.some(sensitive => {
+    if (sensitive === 'key') {
+      return SENSITIVE_KEY_PATTERN.test(keyLower);
+    }
+    return keyLower.includes(sensitive);
+  });
+}
+
+function redactUrlSecrets(str) {
+  return String(str).replace(/([?&](?:key|api_key|token|secret)=)[^&\s]+/gi, '$1[REDACTED]');
+}
+
 /**
  * Sanitize a log message string to prevent log injection / log forging.
  * Strips newlines (which forge extra log lines), control characters
- * (which can manipulate terminal emulators), and enforces a length cap.
+ * (which can manipulate terminal emulators), redacts URL query secrets,
+ * and enforces a length cap.
  * Ref: OWASP Logging Cheat Sheet, CWE-117.
  */
 function sanitizeMessage(message) {
-  return String(message)
+  return redactUrlSecrets(String(message))
     .replace(/[\n\r]/g, ' ')              // Newlines enable log forging
     .replace(/[\x00-\x1F\x7F]/g, '')      // Control chars can exploit terminals
     .slice(0, 5000);                       // Prevent log-based DoS via huge messages
@@ -43,9 +62,7 @@ function sanitizeMetadata(obj, depth = 0) {
 
   const sanitized = {};
   for (const [key, value] of Object.entries(obj)) {
-    const keyLower = key.toLowerCase();
-
-    if (SENSITIVE_KEYS.some(sensitive => keyLower.includes(sensitive))) {
+    if (isSensitiveKey(key)) {
       sanitized[key] = '[REDACTED]';
     } else if (typeof value === 'object' && value !== null) {
       sanitized[key] = sanitizeMetadata(value, depth + 1);
@@ -119,16 +136,22 @@ class Logger {
       successfulOperations: 0
     };
 
-    // Initialize logging
-    this.initialize();
+    // Set current log file synchronously so early writes never see undefined
+    this.currentLogFile = this.generateLogFileName();
+    this._writeCount = 0;
+
+    // Initialize logging and expose readiness promise
+    this.ready = this.initialize();
   }
 
   async initialize() {
+    if (!this.config.enableFile) return;
+
     try {
       // Create logs directory if it doesn't exist
       await fs.mkdir(this.config.logDir, { recursive: true });
 
-      // Initialize daily log file
+      // Refresh daily log file path
       this.currentLogFile = this.generateLogFileName();
 
       // Clean up old log files
@@ -140,7 +163,7 @@ class Logger {
         logFile: this.currentLogFile
       });
     } catch (error) {
-      console.error('Failed to initialize logger:', error.message);
+      console.error('Failed to initialize logger:', sanitizeMessage(error.message));
     }
   }
 
@@ -199,8 +222,20 @@ class Logger {
     try {
       const logFile = filename || this.currentLogFile;
       await fs.appendFile(logFile, content);
+
+      this._writeCount++;
+      if (!filename && this._writeCount % 50 === 0) {
+        try {
+          const stat = await fs.stat(logFile);
+          if (stat.size > this.config.maxFileSize) {
+            await this.rotateLogs();
+          }
+        } catch {
+          // Ignore transient stat failures during rotation
+        }
+      }
     } catch (error) {
-      console.error('Failed to write to log file:', error.message);
+      console.error('Failed to write to log file:', sanitizeMessage(error.message));
     }
   }
 
@@ -262,6 +297,10 @@ class Logger {
     };
 
     this.stats.operations.set(operation.id, operation);
+    while (this.stats.operations.size > 1000) {
+      const oldestKey = this.stats.operations.keys().next().value;
+      this.stats.operations.delete(oldestKey);
+    }
     this.stats.totalOperations++;
 
     if (status === 'failed') {
@@ -330,6 +369,9 @@ class Logger {
       metadata: safeMetadata,
       timestamp: new Date().toISOString()
     });
+    if (this.stats.warnings.length > 500) {
+      this.stats.warnings.shift();
+    }
 
     if (this.config.enableConsole) {
       console.warn(this.formatConsoleMessage('warn', message, this.emojis.warn));
@@ -345,20 +387,35 @@ class Logger {
     if (!this.shouldLog('error')) return;
 
     const safeMetadata = sanitizeMetadata(metadata);
+    const safeErrorMessage = error ? sanitizeMessage(error.message || String(error)) : undefined;
+    const rawStack = error?.stack || new Error().stack;
+    const safeErrorStack = rawStack ? sanitizeMessage(rawStack) : undefined;
 
     const errorData = {
       message: sanitizeMessage(message),
       metadata: safeMetadata,
       timestamp: new Date().toISOString(),
-      stack: error?.stack || new Error().stack
+      stack: safeErrorStack
     };
 
     this.stats.errors.push(errorData);
+    if (this.stats.errors.length > 500) {
+      this.stats.errors.shift();
+    }
 
     if (this.config.enableConsole) {
       console.error(this.formatConsoleMessage('error', message, this.emojis.error));
       if (error) {
-        console.error(error);
+        if (safeErrorMessage) {
+          console.error(`  Error: ${safeErrorMessage}`);
+        }
+        if (error.stack) {
+          const sanitizedStackLines = redactUrlSecrets(String(error.stack))
+            .split(/\r?\n/)
+            .map(line => sanitizeMessage(line))
+            .join('\n');
+          console.error(sanitizedStackLines);
+        }
       }
       if (Object.keys(safeMetadata).length > 0) {
         console.error(util.inspect(safeMetadata, { colors: this.config.includeColors, depth: 2 }));
@@ -367,11 +424,20 @@ class Logger {
 
     // Write errors to separate error log
     const errorLogFile = this.generateLogFileName('error');
-    this.writeToFile(this.formatFileMessage('error', message, { ...safeMetadata, error: error?.message, stack: error?.stack }), errorLogFile);
+    this.writeToFile(
+      this.formatFileMessage('error', message, {
+        ...safeMetadata,
+        error: safeErrorMessage,
+        stack: safeErrorStack
+      }),
+      errorLogFile
+    );
   }
 
   // Specialized logging methods with emojis
   success(message, metadata = {}) {
+    if (!this.shouldLog('info')) return;
+
     const safeMetadata = sanitizeMetadata(metadata);
 
     if (this.config.enableConsole) {
@@ -384,12 +450,17 @@ class Logger {
   }
 
   processing(message, metadata = {}) {
-    this.info(message, metadata);
-    if (this.config.enableConsole && this.config.includeEmojis) {
-      // Override the info emoji with processing emoji for console
-      const formatted = this.formatConsoleMessage('info', message, this.emojis.processing);
-      console.log(formatted);
+    if (!this.shouldLog('info')) return;
+
+    const safeMetadata = sanitizeMetadata(metadata);
+
+    if (this.config.enableConsole) {
+      console.log(this.formatConsoleMessage('info', message, this.emojis.processing));
+      if (Object.keys(safeMetadata).length > 0) {
+        console.log(util.inspect(safeMetadata, { colors: this.config.includeColors, depth: 2 }));
+      }
     }
+    this.writeToFile(this.formatFileMessage('info', message, safeMetadata));
   }
 
   optimization(message, metadata = {}) {

@@ -33,7 +33,7 @@ description: New acquisitions to the Hudson Street Library special collection, m
 
 {# Art wing plus the ephemera wing: new invitations, stickers and postcards
    are acquisitions too and belong in this feed (rule set 2026-09-14). #}
-{% set recentBooks = books | inWing(['art', 'ephemera']) | recentlyAdded %}
+{% set recentBooks = books | inWing(['art', 'ephemera']) | recentlyAdded(120) %}
 {% for book in recentBooks %}
 {% if book.publisher != "BUTT Publications" and book.author_last != "Ethridge" and book.id != "1859" %}
                     <!-- {{ book.author_full_name }} - {{ book.title }} - {{ book.accession_no }} -->
@@ -41,6 +41,8 @@ description: New acquisitions to the Hudson Street Library special collection, m
                         <div class="book-cover-tile">
                             <img src="{{ book | generateCoverPath }}"
                                  alt="Cover of {{ book.title }}"
+                                 loading="lazy"
+                                 decoding="async"
                                  onerror="this.onerror=null; this.src='/assets/images/placeholder-book.svg';">
                         </div>
                         <div class="p-6 flex flex-col flex-1">
@@ -51,8 +53,9 @@ description: New acquisitions to the Hudson Street Library special collection, m
                             </div>
                             <div class="book-metadata space-y-2 text-sm text-neutral-600">
                                 {% if book.publisher or book.publication_year %}
+                                {% set safePublisherUrl = book.publisher_url | safeUrl %}
                                 <p><span class="font-semibold">Imprint:</span>
-                                {% if book.publisher_url %}<a href="{{ book.publisher_url }}" target="_blank" class="text-primary-700 hover:underline" title="{{ book.publisher_url | replace("https://", "") | replace("http://", "") | replace("www.", "") | removeTrailingSlash }}">{{ book.publisher }}</a>{% else %}{{ book.publisher }}{% endif %}{% if book.publication_year %}, {{ book.publication_year }}{% endif %}.
+                                {% if safePublisherUrl %}<a href="{{ safePublisherUrl }}" target="_blank" rel="noopener noreferrer" class="text-primary-700 hover:underline" title="{{ safePublisherUrl | replace("https://", "") | replace("http://", "") | replace("www.", "") | removeTrailingSlash }}">{{ book.publisher }}</a>{% else %}{{ book.publisher }}{% endif %}{% if book.publication_year %}, {{ book.publication_year }}{% endif %}.
                                 </p>
                                 {% endif %}
                                 {% if book.page_count or book.height_cm or book.width_cm %}
@@ -82,6 +85,8 @@ description: New acquisitions to the Hudson Street Library special collection, m
                 </div>
 
                 <div class="text-center mt-12">
+                    <p class="text-sm text-neutral-600 mb-6">Showing the 120 most recent acquisitions. <a href="/search/" class="font-bold text-primary-700 hover:underline">Search the full catalogue</a> to browse earlier additions.</p>
+                    <a href="/search/" class="inline-block border border-primary-700 text-primary-700 px-6 py-3 hover:bg-primary-700 hover:text-white transition-all rounded-xs font-medium mr-4">Search Full Catalogue</a>
                     <a href="/collection-explore.html" class="inline-block border border-primary-700 text-primary-700 px-6 py-3 hover:bg-primary-700 hover:text-white transition-all rounded-xs font-medium">Browse Curated Collections</a>
                 </div>
             </div>

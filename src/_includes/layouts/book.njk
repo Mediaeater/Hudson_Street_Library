@@ -545,10 +545,12 @@
     <h1 class="title">{{ book.title or 'Untitled' }}</h1>
 
     <!-- Author -->
+    {% set safeArtistUrl = book.artist_url | safeUrl %}
+    {% set safePublisherUrl = book.publisher_url | safeUrl %}
     <div class="author">
         <span class="by">by</span>
-        {% if book.artist_url %}
-            <a href="{{ book.artist_url }}" target="_blank" rel="noopener">{{ book.author_full_name or 'Unknown Author' }}</a>
+        {% if safeArtistUrl %}
+            <a href="{{ safeArtistUrl }}" target="_blank" rel="noopener noreferrer">{{ book.author_full_name or 'Unknown Author' }}</a>
         {% else %}
             {{ book.author_full_name or 'Unknown Author' }}
         {% endif %}
@@ -557,8 +559,8 @@
     <!-- Vitals -->
     <div class="vitals">
         {% if book.publisher %}
-            {% if book.publisher_url %}
-                <a href="{{ book.publisher_url }}" target="_blank" rel="noopener" style="color: inherit; text-decoration: none;">{{ book.publisher }}</a>
+            {% if safePublisherUrl %}
+                <a href="{{ safePublisherUrl }}" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: none;">{{ book.publisher }}</a>
             {% else %}
                 {{ book.publisher }}
             {% endif %}
@@ -572,7 +574,7 @@
     <!-- Description -->
     {% if book.description %}
     <div class="description">
-        {{ book.description | safe }}
+        {{ book.description | sanitizeHtml | safe }}
     </div>
     {% endif %}
 
@@ -583,11 +585,17 @@
         <h2 class="interiors-heading" id="interiors-heading">Inside</h2>
         <ul class="interiors-grid">
             {% for img in interiorImages %}
+            {% set safeImgSrc = img.src | safeUrl %}
+            {% set safeImgThumb = (img.thumb or img.src) | safeUrl %}
             <li>
                 <figure>
-                    <a href="{{ img.src }}" target="_blank" rel="noopener">
-                        <img src="{{ img.thumb or img.src }}" alt="{{ book.title }}: {{ img.caption }}" loading="lazy">
+                    {% if safeImgSrc %}
+                    <a href="{{ safeImgSrc }}" target="_blank" rel="noopener noreferrer">
+                        <img src="{{ safeImgThumb or safeImgSrc }}" alt="{{ book.title }}: {{ img.caption }}" loading="lazy">
                     </a>
+                    {% elif safeImgThumb %}
+                    <img src="{{ safeImgThumb }}" alt="{{ book.title }}: {{ img.caption }}" loading="lazy">
+                    {% endif %}
                     <figcaption>{{ img.caption }}</figcaption>
                 </figure>
             </li>
@@ -607,8 +615,8 @@
             <span class="catalog-dots"></span>
             <span class="catalog-value">
                 {% if book.publisher %}
-                    {% if book.publisher_url %}
-                        <a href="{{ book.publisher_url }}" target="_blank" rel="noopener">{{ book.publisher }}</a>
+                    {% if safePublisherUrl %}
+                        <a href="{{ safePublisherUrl }}" target="_blank" rel="noopener noreferrer">{{ book.publisher }}</a>
                     {% else %}
                         {{ book.publisher }}
                     {% endif %}
@@ -618,12 +626,12 @@
             </span>
         </div>
 
-        {% if book.artist_url %}
+        {% if safeArtistUrl %}
         <div class="catalog-row">
             <span class="catalog-label">Archive</span>
             <span class="catalog-dots"></span>
             <span class="catalog-value">
-                <a href="{{ book.artist_url }}" target="_blank" rel="noopener">{{ book.artist_url | replace("https://", "") | replace("http://", "") | replace("www.", "") | removeTrailingSlash }}</a>
+                <a href="{{ safeArtistUrl }}" target="_blank" rel="noopener noreferrer">{{ safeArtistUrl | replace("https://", "") | replace("http://", "") | replace("www.", "") | removeTrailingSlash }}</a>
             </span>
         </div>
         {% endif %}
@@ -824,7 +832,7 @@
         {% set handAuthorPage = authorCollectionPages[book.author_last] if not (book.collection | nonDefaultWing) else '' %}
         {% set curatedAuthorPage = handAuthorPage or (person.url if person else '') %}
         {% if curatedAuthorPage or totalByAuthor > 12 %}
-        <a href="{% if curatedAuthorPage %}{{ curatedAuthorPage }}{% else %}/static-demo/?author={{ book.author_last | urlencode }}{% endif %}" class="view-all-link"{% if not curatedAuthorPage %} rel="nofollow"{% endif %}>
+        <a href="{% if curatedAuthorPage %}{{ curatedAuthorPage }}{% else %}/search/?author={{ book.author_last | urlencode }}{% endif %}" class="view-all-link"{% if not curatedAuthorPage %} rel="nofollow"{% endif %}>
             {% if person and not handAuthorPage %}View all books by {{ person.label }}{% else %}View all {{ totalByAuthor }} books by {{ book.author_full_name }}{% endif %} →
         </a>
         {% endif %}

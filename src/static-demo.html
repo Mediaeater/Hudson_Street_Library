@@ -1,5 +1,5 @@
 ---
-permalink: /static-demo/index.html
+permalink: /search/index.html
 ---
 <!DOCTYPE html>
 <html lang="en">
@@ -12,10 +12,6 @@ permalink: /static-demo/index.html
     <link rel="stylesheet" href="/assets/css/tailwind.css">
     <link rel="stylesheet" href="/assets/css/design-system.css">
     <link rel="stylesheet" href="/assets/css/browse-refined.css">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@400;600;700&family=Crimson+Pro:wght@300;400;500;600;700&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&display=swap" rel="stylesheet">
     <style>
         :root {
             --color-ink: #13161B;
@@ -437,16 +433,33 @@ permalink: /static-demo/index.html
             padding: 4rem 2rem;
         }
 
-        .loading-state i {
-            font-size: 2rem;
+        .loading-state svg {
+            width: 2rem;
+            height: 2rem;
             color: var(--color-slate);
-            margin-bottom: 1rem;
+            margin: 0 auto 1rem;
+            display: block;
+            animation: spin 1s linear infinite;
         }
 
-        .empty-state i {
-            font-size: 3rem;
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .empty-state svg {
+            width: 3rem;
+            height: 3rem;
             color: rgba(19, 22, 27, 0.2);
-            margin-bottom: 1rem;
+            margin: 0 auto 1rem;
+            display: block;
+        }
+
+        .error-state svg {
+            width: 2.5rem;
+            height: 2.5rem;
+            color: var(--color-slate);
+            margin: 0 auto 1rem;
+            display: block;
         }
 
         .state-title {
@@ -588,7 +601,10 @@ permalink: /static-demo/index.html
         <!-- Search Results -->
         <div id="search-results" class="results-container">
             <div class="loading-state">
-                <i class="fas fa-spinner fa-spin"></i>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" opacity="0.25"/>
+                    <path d="M21 12a9 9 0 0 0-9-9"/>
+                </svg>
                 <p class="state-text">Loading collection...</p>
             </div>
         </div>
@@ -611,11 +627,21 @@ permalink: /static-demo/index.html
     registry: the rest of wings.json (file paths, id blocks) has no business
     in a page. #}
 <script>
-window.LIBRARY_WINGS = [{% for w in wings %}{"slug": {{ w.slug | dump | safe }}, "name": {{ w.name | dump | safe }}, "isDefault": {{ (w.isDefault or false) | dump | safe }}}{% if not loop.last %}, {% endif %}{% endfor %}];
+window.LIBRARY_WINGS = [{% set firstWing = true %}{% for w in wings %}{% if w.isDefault or w.live %}{% if not firstWing %}, {% endif %}{% set firstWing = false %}{"slug": {{ w.slug | jsonString | safe }}, "name": {{ w.name | jsonString | safe }}, "isDefault": {{ "true" if w.isDefault else "false" }}}{% endif %}{% endfor %}];
 </script>
 
+<script src="/assets/js/catalog-search-utils.js"></script>
 <script>
-const PLACEHOLDER_COVER = '/assets/images/placeholder-book.svg';
+const {
+    PLACEHOLDER_COVER,
+    parseCSV,
+    escapeHtml,
+    stripHtml,
+    hasRealCover,
+    generateCoverImagePath,
+    generateBookPageUrl,
+    normalizeAccessionDate
+} = window.CatalogSearchUtils;
 
 class BookSearch {
     constructor() {
@@ -643,7 +669,8 @@ class BookSearch {
     }
 
     async init() {
-        await this.loadBooks();
+        const ok = await this.loadBooks();
+        if (!ok) return;
         this.setupEventListeners();
         this.populateFilters();
         this.applyUrlParams();
@@ -673,85 +700,14 @@ class BookSearch {
                     this.bookUrls = {};
                 }
             }
-            this.books = this.parseCSV(csvText);
+            this.books = parseCSV(csvText, { requireTitle: true });
+            return true;
 
         } catch (error) {
             console.error('Failed to load books data:', error);
             this.displayError('Failed to load book collection. Please try again later.');
+            return false;
         }
-    }
-
-    parseCSV(csvText) {
-        try {
-            const rows = this.parseCSVStream(csvText);
-            if (rows.length < 2) {
-                console.error('CSV has insufficient data');
-                return [];
-            }
-
-            const headers = rows[0];
-            const books = [];
-
-            for (let i = 1; i < rows.length; i++) {
-                const values = rows[i];
-                if (values.length < 5) continue;
-
-                const book = {};
-                headers.forEach((header, index) => {
-                    book[header] = values[index] !== undefined ? values[index] : '';
-                });
-
-                if (book.title && book.title !== 'NULL') {
-                    books.push(book);
-                }
-            }
-
-            return books;
-
-        } catch (error) {
-            console.error('CSV parsing error:', error);
-            return [];
-        }
-    }
-
-    // Single-pass CSV parser that respects quoted fields containing newlines.
-    parseCSVStream(csvText) {
-        const rows = [];
-        let row = [];
-        let current = '';
-        let inQuotes = false;
-
-        for (let i = 0; i < csvText.length; i++) {
-            const char = csvText[i];
-            const nextChar = csvText[i + 1];
-
-            if (char === '"') {
-                if (inQuotes && nextChar === '"') {
-                    current += '"';
-                    i++;
-                } else {
-                    inQuotes = !inQuotes;
-                }
-            } else if (char === ',' && !inQuotes) {
-                row.push(current);
-                current = '';
-            } else if ((char === '\n' || char === '\r') && !inQuotes) {
-                if (char === '\r' && nextChar === '\n') i++;
-                row.push(current);
-                current = '';
-                if (row.length > 1 || row[0] !== '') rows.push(row);
-                row = [];
-            } else {
-                current += char;
-            }
-        }
-
-        if (current !== '' || row.length > 0) {
-            row.push(current);
-            if (row.length > 1 || row[0] !== '') rows.push(row);
-        }
-
-        return rows;
     }
 
     setupEventListeners() {
@@ -1045,7 +1001,10 @@ class BookSearch {
         if (pageBooks.length === 0) {
             resultsContainer.innerHTML = `
                 <div class="empty-state">
-                    <i class="fas fa-search"></i>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="7"/>
+                        <path d="m20 20-3.5-3.5"/>
+                    </svg>
                     <h3 class="state-title">No books found</h3>
                     <p class="state-text">Try adjusting your search terms or filters.</p>
                 </div>
@@ -1094,35 +1053,15 @@ class BookSearch {
     }
 
     hasRealCover(book) {
-        const u = (book.image_url || '').trim();
-        return Boolean(u) && u !== 'NULL' && u !== 'null' && !/\/placeholder-book[^/]*\.svg$/.test(u);
+        return hasRealCover(book);
     }
 
     generateCoverImagePath(book) {
-        return this.hasRealCover(book) ? book.image_url.trim() : PLACEHOLDER_COVER;
+        return generateCoverImagePath(book);
     }
 
     generateBookPageUrl(book) {
-        const canonical = this.bookUrls[String(book.id)];
-        if (canonical) return canonical;
-
-        // Fallback matching Eleventy's slugify behavior (strict: true)
-        const slugifyText = (text) => {
-            return (text || '')
-                .normalize('NFKD')
-                .replace(/[\u0300-\u036f]/g, '')
-                .toLowerCase()
-                .replace(/&/g, 'and')
-                .replace(/['’]/g, '')
-                .replace(/[^a-z0-9]+/g, '-')
-                .replace(/^-+|-+$/g, '');
-        };
-
-        const author = slugifyText(book.author_last || 'unknown');
-        const title = slugifyText(book.title || 'untitled');
-        const id = book.id || '';
-
-        return `/books/${author}_${title}_${id}/`;
+        return generateBookPageUrl(book, this.bookUrls);
     }
 
     renderBookCard(book) {
@@ -1238,68 +1177,26 @@ class BookSearch {
     }
 
     escapeHtml(text) {
-        return String(text ?? '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
+        return escapeHtml(text);
     }
 
-    // Descriptions in the CSV contain editorial HTML (<p>, <em>, etc.);
-    // strip tags via DOMParser (inert: no script execution or image fetches).
     stripHtml(text) {
-        if (!text) return '';
-        const doc = new DOMParser().parseFromString(String(text), 'text/html');
-        return (doc.body.textContent || '').replace(/\s+/g, ' ').trim();
+        return stripHtml(text);
     }
 
-    // accession_no in the CSV is inconsistently formatted: some entries are
-    // ISO dates ("2026-04-19"), others use month names ("October 29, 2025"),
-    // month-year ("October 2024"), or seasons ("Summer 2023"). Normalize to
-    // YYYY-MM-DD so string comparison gives correct chronological order.
     normalizeAccessionDate(v) {
-        if (!v || v === 'NULL') return null;
-        const s = String(v).trim();
-        if (!s) return null;
-
-        const pad = n => String(n).padStart(2, '0');
-        const monthIndex = name => {
-            const months = ['january','february','march','april','may','june',
-                            'july','august','september','october','november','december'];
-            const short = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
-            const lc = name.toLowerCase();
-            let i = months.indexOf(lc);
-            if (i < 0) i = short.indexOf(lc);
-            return i >= 0 ? i + 1 : null;
-        };
-        const seasons = { spring: 3, summer: 6, fall: 9, autumn: 9, winter: 12 };
-
-        let m;
-        if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))) {
-            return `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
-        }
-        if ((m = s.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/))) {
-            const mi = monthIndex(m[1]);
-            if (mi) return `${m[3]}-${pad(mi)}-${pad(m[2])}`;
-        }
-        if ((m = s.match(/^([A-Za-z]+)\s+(\d{4})$/))) {
-            const mi = monthIndex(m[1]);
-            if (mi) return `${m[2]}-${pad(mi)}-01`;
-            const si = seasons[m[1].toLowerCase()];
-            if (si) return `${m[2]}-${pad(si)}-01`;
-        }
-        if ((m = s.match(/^(\d{4})$/))) {
-            return `${m[1]}-01-01`;
-        }
-        return null;
+        return normalizeAccessionDate(v);
     }
 
     displayError(message) {
         const resultsContainer = document.getElementById('search-results');
         resultsContainer.innerHTML = `
             <div class="error-state">
-                <i class="fas fa-exclamation-triangle" style="color: var(--color-slate);"></i>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+                    <line x1="12" y1="9" x2="12" y2="13"/>
+                    <line x1="12" y1="17" x2="12.01" y2="17"/>
+                </svg>
                 <h3 class="state-title">Error</h3>
                 <p class="state-text">${this.escapeHtml(message)}</p>
             </div>

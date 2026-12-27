@@ -17,6 +17,7 @@
 
 const https = require('https');
 const { BookAPIClient } = require('./book-api-client');
+const { validateResearchURL } = require('./book-research-client');
 
 /**
  * High-quality data sources for art and photography books
@@ -140,6 +141,7 @@ class BookMetadataAggregator {
    * Main entry point: search all sources and aggregate results
    */
   async searchAll(bookInfo) {
+    this.results = {};
     console.log('\n🔍 COMPREHENSIVE METADATA SEARCH');
     console.log('═══════════════════════════════════════════════════');
     console.log(`Title: ${bookInfo.title}`);
@@ -297,10 +299,14 @@ class BookMetadataAggregator {
           source: 'Library of Congress',
           metadata: {
             title: item.title,
-            author: item.contributor ? item.contributor.join(', ') : null,
+            author: Array.isArray(item.contributor)
+              ? item.contributor.join(', ')
+              : (item.contributor || null),
             publisher: item.publisher,
             publishedDate: item.date,
-            description: item.description ? item.description.join(' ') : null,
+            description: Array.isArray(item.description)
+              ? item.description.join(' ')
+              : (item.description || null),
             subjects: item.subject || [],
             lccn: item.lccn,
             imageUrl: item.image_url
@@ -371,34 +377,86 @@ class BookMetadataAggregator {
   }
 
   /**
-   * Fetch URL and return HTML content
+   * Fetch URL and return HTML/text content with SSRF validation, timeout,
+   * byte cap (10 MB), and validated redirect handling (up to 5 hops).
    */
-  async _fetchURL(url) {
-    return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        reject(new Error('Request timeout'));
-      }, this.config.timeout);
+  async _fetchURL(url, _redirectCount = 0) {
+    const MAX_REDIRECTS = 5;
+    const MAX_BYTES = 10 * 1024 * 1024; // 10 MB
 
-      https.get(url, {
+    const validatedUrl = validateResearchURL(url);
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let timeout;
+
+      const settle = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        fn(value);
+      };
+
+      const req = https.get(validatedUrl, {
         headers: {
           'User-Agent': this.config.userAgent,
-          'Accept': 'text/html,application/xhtml+xml'
+          'Accept': 'text/html,application/xhtml+xml,application/json'
         }
       }, (res) => {
-        clearTimeout(timeout);
+        // Handle 3xx redirects with SSRF re-validation on every hop
+        if (res.statusCode >= 300 && res.statusCode < 400) {
+          res.resume();
+          const location = res.headers.location;
+          if (!location) {
+            return settle(reject, new Error(`Redirect with no Location header (HTTP ${res.statusCode})`));
+          }
+          if (_redirectCount >= MAX_REDIRECTS) {
+            return settle(reject, new Error(`Too many redirects (>${MAX_REDIRECTS})`));
+          }
+          let nextUrl;
+          try {
+            nextUrl = new URL(location, validatedUrl).href;
+            validateResearchURL(nextUrl);
+          } catch (err) {
+            return settle(reject, new Error(`Unsafe redirect blocked: ${err.message}`));
+          }
+          clearTimeout(timeout);
+          settled = true;
+          return this._fetchURL(nextUrl, _redirectCount + 1).then(resolve, reject);
+        }
 
         let data = '';
-        res.on('data', chunk => data += chunk);
+        let bytesReceived = 0;
+
+        res.on('data', chunk => {
+          bytesReceived += Buffer.byteLength(chunk);
+          if (bytesReceived > MAX_BYTES) {
+            req.destroy();
+            return settle(reject, new Error('Response too large (>10 MB)'));
+          }
+          data += chunk;
+        });
+
         res.on('end', () => {
           if (res.statusCode === 200) {
-            resolve(data);
+            settle(resolve, data);
           } else {
-            reject(new Error(`HTTP ${res.statusCode}`));
+            settle(reject, new Error(`HTTP ${res.statusCode}`));
           }
         });
-      }).on('error', (err) => {
-        clearTimeout(timeout);
-        reject(err);
+
+        res.on('error', (err) => {
+          settle(reject, err);
+        });
+      });
+
+      timeout = setTimeout(() => {
+        req.destroy();
+        settle(reject, new Error('Request timeout'));
+      }, this.config.timeout);
+
+      req.on('error', (err) => {
+        settle(reject, err);
       });
     });
   }
@@ -412,22 +470,67 @@ class BookMetadataAggregator {
   }
 
   /**
-   * Extract data from HTML using pattern
+   * Extract a <meta> tag's content attribute for a given property/name key
+   * without dynamic regex interpolation.
+   */
+  _extractMetaContent(html, key) {
+    const target = key.toLowerCase();
+    const metaTagRe = /<meta\b[^>]*>/gi;
+    let match;
+    while ((match = metaTagRe.exec(html)) !== null) {
+      const tag = match[0];
+      const propMatch = tag.match(/\b(?:property|name)\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+      const propVal = (propMatch && (propMatch[1] ?? propMatch[2]) || '').trim().toLowerCase();
+      if (propVal !== target) continue;
+      const contentMatch = tag.match(/\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+      const content = (contentMatch && (contentMatch[1] ?? contentMatch[2]) || '').trim();
+      if (content) return content;
+    }
+    return '';
+  }
+
+  /**
+   * Extract plain text from the first matching static HTML element (<title> or <h1>).
+   */
+  _extractStaticElementText(html, tagName) {
+    const regex = tagName === 'h1'
+      ? /<h1\b[^>]*>([\s\S]*?)<\/h1>/i
+      : /<title\b[^>]*>([\s\S]*?)<\/title>/i;
+    const match = html.match(regex);
+    if (!match || !match[1]) return '';
+    return match[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  /**
+   * Extract metadata safely from HTML using standard OpenGraph/Twitter <meta>
+   * tags and <title>/<h1> elements (never interpolating CSS selectors into RegExp).
    */
   _extractFromHTML(html, pattern) {
     const extracted = {};
+    if (typeof html !== 'string' || !html) return extracted;
 
-    // Simple regex-based extraction (for production, use cheerio or jsdom)
-    for (const [field, selector] of Object.entries(pattern)) {
-      try {
-        // This is a simplified extraction - in production use proper HTML parser
-        const match = html.match(new RegExp(`${selector}[^>]*>([^<]+)<`, 'i'));
-        if (match && match[1]) {
-          const key = field.replace('Selector', '');
-          extracted[key] = match[1].trim();
-        }
-      } catch (e) {
-        // Skip extraction errors
+    const metaFields = [
+      ['og:title', 'title'],
+      ['twitter:title', 'title'],
+      ['og:description', 'description'],
+      ['twitter:description', 'description'],
+      ['description', 'description'],
+      ['og:image', 'image']
+    ];
+
+    for (const [metaKey, field] of metaFields) {
+      if (extracted[field]) continue;
+      const val = this._extractMetaContent(html, metaKey);
+      if (val) extracted[field] = val;
+    }
+
+    if (!extracted.title) {
+      const h1Text = this._extractStaticElementText(html, 'h1');
+      if (h1Text) {
+        extracted.title = h1Text;
+      } else {
+        const titleText = this._extractStaticElementText(html, 'title');
+        if (titleText) extracted.title = titleText;
       }
     }
 
@@ -435,26 +538,31 @@ class BookMetadataAggregator {
   }
 
   /**
-   * Detect generic HTML patterns for data extraction
+   * Detect generic HTML patterns (standard OpenGraph/Twitter meta tags and headings)
    */
   _detectGenericPattern(html) {
-    // Look for common meta tags and structured data
     const patterns = {};
+    if (typeof html !== 'string' || !html) return patterns;
 
-    // Common meta tags
-    const metaPatterns = {
-      'og:title': 'title',
-      'og:description': 'description',
-      'og:image': 'image',
-      'twitter:title': 'title',
-      'twitter:description': 'description'
-    };
+    const metaMap = [
+      ['og:title', 'title'],
+      ['og:description', 'description'],
+      ['og:image', 'image'],
+      ['twitter:title', 'title'],
+      ['twitter:description', 'description']
+    ];
 
-    for (const [metaTag, field] of Object.entries(metaPatterns)) {
-      const regex = new RegExp(`<meta[^>]*property=["']${metaTag}["'][^>]*content=["']([^"']+)["']`, 'i');
-      const match = html.match(regex);
-      if (match) {
-        patterns[`${field}Selector`] = `meta[property="${metaTag}"]`;
+    for (const [metaTag, field] of metaMap) {
+      if (!patterns[field] && this._extractMetaContent(html, metaTag)) {
+        patterns[field] = metaTag;
+      }
+    }
+
+    if (!patterns.title) {
+      if (this._extractStaticElementText(html, 'h1')) {
+        patterns.title = 'h1';
+      } else if (this._extractStaticElementText(html, 'title')) {
+        patterns.title = 'title';
       }
     }
 

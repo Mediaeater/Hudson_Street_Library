@@ -21,19 +21,32 @@ Output:
 
 import argparse
 import json
+import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
-from xml.etree import ElementTree as ET
+
+try:
+    from defusedxml import ElementTree as ET
+except ImportError:
+    sys.stderr.write(
+        "error: defusedxml is required: pip3 install -r requirements.txt\n"
+    )
+    sys.exit(2)
+
+MAX_RESPONSE_BYTES = 5_000_000
 
 
 class ISBNLookup:
     """Handles ISBN lookups across multiple data sources."""
 
     def __init__(self, isbn: str):
-        """Initialize with ISBN, normalizing format."""
+        """Initialize with ISBN, normalizing and validating format."""
         self.isbn = self._normalize_isbn(isbn)
+        if not re.fullmatch(r'[0-9Xx]{10,13}', self.isbn):
+            raise ValueError(f"Invalid ISBN format: {isbn!r}")
         self.isbn_display = isbn
         self.metadata: dict[str, Any] = {}
 
@@ -146,13 +159,15 @@ class ISBNLookup:
 
     def _fetch_openlibrary_author(self, author_key: str) -> str | None:
         """Fetch author name from OpenLibrary author key."""
+        if not isinstance(author_key, str) or not re.fullmatch(r'/authors/OL\d+A', author_key):
+            return None
         try:
             url = f"https://openlibrary.org{author_key}.json"
             response = self._fetch_url(url, timeout=5)
             if response:
                 author_data = json.loads(response)
                 return author_data.get('name', '')
-        except:
+        except Exception:
             pass
         return None
 
@@ -171,7 +186,7 @@ class ISBNLookup:
                 'maximumRecords': '1'
             }
 
-            url = f"http://lx2.loc.gov:210/LCDB?{urllib.parse.urlencode(params)}"
+            url = f"https://lx2.loc.gov/sru/lcdb?{urllib.parse.urlencode(params)}"
             response = self._fetch_url(url, timeout=10)
 
             if response:
@@ -298,7 +313,10 @@ class ISBNLookup:
                 headers={'User-Agent': 'ISBN-Lookup-Tool/1.0 (Library Cataloging)'}
             )
             with urllib.request.urlopen(req, timeout=timeout) as response:
-                return response.read().decode('utf-8')
+                raw = response.read(MAX_RESPONSE_BYTES + 1)
+                if len(raw) > MAX_RESPONSE_BYTES:
+                    raise ValueError("Response too large (>5 MB)")
+                return raw.decode('utf-8')
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None
@@ -407,7 +425,11 @@ Output includes:
     args = parser.parse_args()
 
     # Perform lookup
-    lookup = ISBNLookup(args.isbn)
+    try:
+        lookup = ISBNLookup(args.isbn)
+    except ValueError as e:
+        sys.stderr.write(f"error: {e}\n")
+        sys.exit(2)
     metadata = lookup.fetch_all()
 
     # Output results

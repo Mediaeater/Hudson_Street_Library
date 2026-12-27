@@ -16,9 +16,11 @@ global.PROJECT_ROOT = path.join(__dirname, '..');
 // Make helpers globally available (optional)
 global.createFixtures = require('./helpers/fixtures').createFixtures;
 
-// Global error handlers for unhandled rejections in tests
-process.on('unhandledRejection', (reason, promise) => {
+// Global error handlers for unhandled rejections in tests — fail loudly instead of swallowing
+process.on('unhandledRejection', (reason) => {
   console.error('Unhandled Rejection in tests:', reason);
+  process.exitCode = 1;
+  throw reason;
 });
 
 // Suppress certain warnings during tests

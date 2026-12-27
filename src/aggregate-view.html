@@ -11,7 +11,6 @@ permalink: /aggregate-view/index.html
     <link rel="icon" type="image/svg+xml" href="/assets/images/favicon.svg">
     <link rel="stylesheet" href="/assets/css/tailwind.css">
     <link rel="stylesheet" href="/assets/css/design-system.css">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@400;600;700&family=Crimson+Pro:wght@300;400;500;600;700&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&display=swap" rel="stylesheet">
@@ -553,8 +552,8 @@ permalink: /aggregate-view/index.html
             <div class="filter-description">
                 <span id="filter-description"></span>
             </div>
-            <button onclick="bookSearch.clearActiveFilter()" class="clear-filter-btn">
-                <i class="fas fa-times"></i> Clear Filter
+            <button onclick="bookSearch.clearActiveFilter()" class="clear-filter-btn" style="display: inline-flex; align-items: center; gap: 0.4rem;">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg> Clear Filter
             </button>
         </div>
 
@@ -628,8 +627,8 @@ permalink: /aggregate-view/index.html
                     <input type="checkbox" id="visual-browse">
                     <span>Visual Browse Mode</span>
                 </label>
-                <button type="button" id="clear-all-btn" class="clear-all-btn">
-                    <i class="fas fa-times"></i> Clear All Filters
+                <button type="button" id="clear-all-btn" class="clear-all-btn" style="display: inline-flex; align-items: center; gap: 0.4rem;">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg> Clear All Filters
                 </button>
             </div>
         </div>
@@ -646,14 +645,14 @@ permalink: /aggregate-view/index.html
 
         <!-- Pagination -->
         <div id="pagination" class="pagination">
-            <button type="button" id="prev-page" aria-label="Previous page" disabled>
-                <i class="fas fa-chevron-left"></i>
+            <button type="button" id="prev-page" aria-label="Previous page" disabled style="display: inline-flex; align-items: center;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
             </button>
             <div id="page-numbers">
                 <!-- Page numbers will be generated here -->
             </div>
-            <button type="button" id="next-page" aria-label="Next page">
-                <i class="fas fa-chevron-right"></i>
+            <button type="button" id="next-page" aria-label="Next page" style="display: inline-flex; align-items: center;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
             </button>
         </div>
     </div>
@@ -661,8 +660,17 @@ permalink: /aggregate-view/index.html
 
 {% include "components/site-footer.njk" %}
 
+<script src="/assets/js/catalog-search-utils.js"></script>
 <script>
-const PLACEHOLDER_COVER = '/assets/images/placeholder-book.svg';
+const {
+    PLACEHOLDER_COVER,
+    parseCSV,
+    escapeHtml,
+    stripHtml,
+    hasRealCover,
+    generateCoverImagePath,
+    generateBookPageUrl
+} = window.CatalogSearchUtils;
 
 class BookSearch {
     constructor() {
@@ -782,79 +790,15 @@ class BookSearch {
     }
 
     parseCSV(csvText) {
-        const rows = this.parseCSVStream(csvText);
-        if (rows.length < 2) return [];
-
-        const headers = rows[0].map(h => h.trim());
-        const books = [];
-
-        for (let i = 1; i < rows.length; i++) {
-            const values = rows[i];
-            if (values.length !== headers.length) continue;
-            const book = {};
-            headers.forEach((header, index) => {
-                book[header] = (values[index] || '').trim();
-            });
-            books.push(book);
-        }
-
-        return books;
-    }
-
-    parseCSVStream(csvText) {
-        const rows = [];
-        let row = [];
-        let current = '';
-        let inQuotes = false;
-
-        for (let i = 0; i < csvText.length; i++) {
-            const char = csvText[i];
-            const nextChar = csvText[i + 1];
-
-            if (char === '"') {
-                if (inQuotes && nextChar === '"') {
-                    current += '"';
-                    i++;
-                } else {
-                    inQuotes = !inQuotes;
-                }
-            } else if (char === ',' && !inQuotes) {
-                row.push(current);
-                current = '';
-            } else if ((char === '\n' || char === '\r') && !inQuotes) {
-                if (char === '\r' && nextChar === '\n') i++;
-                row.push(current);
-                current = '';
-                if (row.length > 1 || row[0] !== '') rows.push(row);
-                row = [];
-            } else {
-                current += char;
-            }
-        }
-
-        if (current !== '' || row.length > 0) {
-            row.push(current);
-            if (row.length > 1 || row[0] !== '') rows.push(row);
-        }
-
-        return rows;
+        return parseCSV(csvText, { requireExactColumns: true, trimValues: true });
     }
 
     escapeHtml(text) {
-        return String(text ?? '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
+        return escapeHtml(text);
     }
 
-    // Descriptions can carry HTML (<p class="mt-6">, <em>) — reduce to plain
-    // text via DOMParser (inert: no script execution or image fetches).
     stripHtml(text) {
-        if (!text) return '';
-        const doc = new DOMParser().parseFromString(String(text), 'text/html');
-        return (doc.body.textContent || '').replace(/\s+/g, ' ').trim();
+        return stripHtml(text);
     }
 
     setupEventListeners() {
@@ -1052,7 +996,7 @@ class BookSearch {
                     return 0;
             }
 
-            return aVal < bVal ? -1 : aVal > bVal ? 1 : 0;
+            return aVal.localeCompare(bVal);
         });
     }
 
@@ -1183,32 +1127,15 @@ class BookSearch {
     }
 
     hasRealCover(book) {
-        const u = (book.image_url || '').trim();
-        return Boolean(u) && u !== 'NULL' && u !== 'null' && !/\/placeholder-book[^/]*\.svg$/.test(u);
+        return hasRealCover(book);
     }
 
     generateCoverImagePath(book) {
-        return this.hasRealCover(book) ? book.image_url.trim() : PLACEHOLDER_COVER;
+        return generateCoverImagePath(book);
     }
 
     generateBookPageUrl(book) {
-        const canonical = this.bookUrls[String(book.id)];
-        if (canonical) return canonical;
-
-        const slugifyText = (text) => (text || '')
-            .normalize('NFKD')
-            .replace(/[\u0300-\u036f]/g, '')
-            .toLowerCase()
-            .replace(/&/g, 'and')
-            .replace(/['’]/g, '')
-            .replace(/[^a-z0-9]+/g, '-')
-            .replace(/^-+|-+$/g, '');
-
-        const author = slugifyText(book.author_last || 'unknown');
-        const title = slugifyText(book.title || 'untitled');
-        const id = book.id || '';
-
-        return `/books/${author}_${title}_${id}/`;
+        return generateBookPageUrl(book, this.bookUrls);
     }
 
     updatePagination() {

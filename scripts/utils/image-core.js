@@ -16,15 +16,12 @@
 
 const fs = require('fs');
 const path = require('path');
-const { promisify } = require('util');
 
-// Optional dependency - gracefully handle if not available
-let sizeOf;
+let sharp;
 try {
-    sizeOf = promisify(require('image-size'));
-} catch (error) {
-    console.warn('image-size package not available - dimension validation disabled');
-    sizeOf = null;
+    sharp = require('sharp');
+} catch {
+    sharp = null;
 }
 
 /**
@@ -88,12 +85,12 @@ function generateStandardFilename(bookData, options = {}) {
     // Build filename from pattern or default structure
     let filename;
     if (config.pattern && config.pattern.includes('{')) {
-        // Use pattern-based generation
+        // Use callback replacements so '$' in titles/authors isn't treated as a backreference
         filename = config.pattern
-            .replace('{author_last}', parts.author_last)
-            .replace('{author_first}', parts.author_first)
-            .replace('{title}', parts.title)
-            .replace('{isbn}', parts.isbn);
+            .replace('{author_last}', () => String(parts.author_last))
+            .replace('{author_first}', () => String(parts.author_first))
+            .replace('{title}', () => String(parts.title))
+            .replace('{isbn}', () => String(parts.isbn));
     } else {
         // Use standard structure: author_last_title_isbn
         filename = `${parts.author_last}_${parts.title}_${parts.isbn}`;
@@ -206,13 +203,13 @@ async function validateImage(filePath, options = {}) {
             result.warnings.push(`File very large: ${stats.size} bytes (consider optimizing)`);
         }
 
-        // Check dimensions if image-size is available
-        if (sizeOf) {
+        // Check dimensions using sharp metadata
+        if (sharp) {
             try {
-                const dimensions = await sizeOf(filePath);
+                const dimensions = await sharp(filePath).metadata();
                 result.stats.width = dimensions.width;
                 result.stats.height = dimensions.height;
-                result.stats.type = dimensions.type;
+                result.stats.type = dimensions.format;
 
                 if (dimensions.width < config.minDimensions.width ||
                     dimensions.height < config.minDimensions.height) {
@@ -357,11 +354,6 @@ async function findDuplicateImages(dirPath, options = {}) {
         }
     }
 
-    if (config.checkFilename && config.fuzzyMatch) {
-        // Additional filename-based deduplication could be implemented here
-        // This would involve comparing normalized filenames for similar patterns
-    }
-
     return duplicateGroups;
 }
 
@@ -436,12 +428,14 @@ function checkImageExists(bookData, searchDir, options = {}) {
     // Check for alternate matches if fuzzy matching is enabled
     if (options.fuzzyMatch && fs.existsSync(searchDir)) {
         const isbn = bookData.isbn_asin || bookData.id;
-        if (isbn) {
+        if (isbn !== undefined && isbn !== null && String(isbn).trim() !== '') {
+            const isbnLower = String(isbn).toLowerCase();
+            const authorLower = bookData.author_last ? String(bookData.author_last).toLowerCase() : '';
             const files = fs.readdirSync(searchDir);
-            const matches = files.filter(file =>
-                file.toLowerCase().includes(isbn.toLowerCase()) ||
-                (bookData.author_last && file.toLowerCase().includes(bookData.author_last.toLowerCase()))
-            );
+            const matches = files.filter(file => {
+                const fileLower = file.toLowerCase();
+                return fileLower.includes(isbnLower) || (authorLower && fileLower.includes(authorLower));
+            });
             result.alternateMatches = matches;
         }
     }

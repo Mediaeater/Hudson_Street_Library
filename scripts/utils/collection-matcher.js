@@ -29,6 +29,20 @@ function splitTags(book) {
 // config excludes (Queer Culture leaves out periodicals) is not on its page,
 // so the tag does not claim it and other curated pages may list it.
 let exclusiveOwners = null;
+function resetExclusiveOwners() {
+  exclusiveOwners = null;
+}
+
+const regexCache = new Map();
+function getRegex(pattern, flags = '') {
+  const key = `${flags}\0${pattern}`;
+  let re = regexCache.get(key);
+  if (!re) {
+    re = new RegExp(pattern, flags);
+    regexCache.set(key, re);
+  }
+  return re;
+}
 function ownersOf(tagKey_) {
   if (!exclusiveOwners) {
     const dir = path.join(__dirname, '../../src/_data/collections');
@@ -94,7 +108,7 @@ function matchesCollection(book, config) {
     return author === rule.person || splitTags(book).includes(tagKey(rule.person));
   }
   if (rule.titleRegex) {
-    return new RegExp(rule.titleRegex, 'i').test(book.title || '');
+    return getRegex(rule.titleRegex, 'i').test(book.title || '');
   }
   return false;
 }
@@ -103,7 +117,7 @@ function assignSection(book, config) {
   if (!config.sections || !config.sections.length) return null;
   for (const section of config.sections) {
     const f = section.filter || {};
-    if (f.titleRegex && new RegExp(f.titleRegex).test(book.title || '')) {
+    if (f.titleRegex && getRegex(f.titleRegex).test(book.title || '')) {
       return section.label;
     }
     if (f.publicationYearRange) {
@@ -115,4 +129,4 @@ function assignSection(book, config) {
   return 'Other';
 }
 
-module.exports = { matchesCollection, assignSection, EXCLUSIVE_TAGS };
+module.exports = { matchesCollection, assignSection, resetExclusiveOwners, EXCLUSIVE_TAGS };
