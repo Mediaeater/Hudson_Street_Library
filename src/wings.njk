@@ -217,6 +217,10 @@ eleventyComputed:
         margin-bottom: 0.75rem;
     }
 
+    .wing-page--vinyl .wing-book-cover {
+        aspect-ratio: 1 / 1;
+    }
+
     .wing-book-cover img {
         max-width: 100%;
         max-height: 100%;
@@ -301,7 +305,7 @@ eleventyComputed:
 </style>
 
 <main>
-    <div class="wing-page">
+    <div class="wing-page{% if wingPage.slug == 'vinyl' %} wing-page--vinyl{% endif %}">
 
         <div class="wing-masthead">
             <div class="wing-eyebrow">Hudson Street Library</div>
@@ -354,6 +358,8 @@ eleventyComputed:
                         <div class="wing-book-cover">
                             {% if book | hasCover %}
                                 <img src="{{ book | generateCoverPath }}" alt="{{ book.title }}" loading="lazy" decoding="async">
+                            {% elif wingPage.slug == 'vinyl' %}
+                                <img src="/assets/images/placeholder-vinyl.svg" alt="{{ book.title }}" loading="lazy" decoding="async">
                             {% else %}
                                 <span class="no-cover">No cover</span>
                             {% endif %}

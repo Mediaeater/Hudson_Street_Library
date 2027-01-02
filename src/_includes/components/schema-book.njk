@@ -1,4 +1,43 @@
 {%- set cover = book | coverFile -%}
+{%- if book.collection == 'vinyl' -%}
+{%- set vMeta = vinylMeta[book.id] if vinylMeta else null -%}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "MusicRelease",
+  "name": {{ book.title | jsonString | safe }},
+  "musicReleaseFormat": "https://schema.org/VinylFormat"
+  {%- if book.author_full_name %},
+  "releaseOf": {
+    "@type": "MusicAlbum",
+    "name": {{ book.title | jsonString | safe }},
+    "byArtist": {
+      "@type": "MusicGroup",
+      "name": {{ book.author_full_name | jsonString | safe }}
+    }
+  }
+  {%- endif %}
+  {%- if book.publisher %},
+  "recordLabel": {
+    "@type": "Organization",
+    "name": {{ book.publisher | jsonString | safe }}
+  }
+  {%- endif %}
+  {%- if vMeta and vMeta.catalogue_no %},
+  "catalogNumber": {{ vMeta.catalogue_no | jsonString | safe }}
+  {%- endif %}
+  {%- if book.publication_year %},
+  "datePublished": {{ book.publication_year | jsonString | safe }}
+  {%- endif %}
+  {%- if cover %},
+  "image": {{ ("https://hudsonstreetlibrary.com" + cover) | jsonString | safe }}
+  {%- endif %}
+  {%- if book.description %},
+  "description": {{ book.description | stripHtml | truncate(500) | jsonString | safe }}
+  {%- endif %}
+}
+</script>
+{%- else -%}
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -46,3 +85,4 @@
   {%- endif %}
 }
 </script>
+{%- endif -%}

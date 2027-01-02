@@ -81,9 +81,9 @@ describe('catalog loader', () => {
   });
 
   describe('loadWings', () => {
-    it('returns the twelve wings with the default wing first', () => {
+    it('returns the thirteen wings with the default wing first', () => {
       const wings = loadWings();
-      expect(wings.map(w => w.slug)).to.deep.equal(['art', 'cryptology', 'hacking', 'media-theory', 'digital-art', 'art-writing', 'surveillance', 'fiction', 'ephemera', 'comics', 'posters', 'artworks']);
+      expect(wings.map(w => w.slug)).to.deep.equal(['art', 'cryptology', 'hacking', 'media-theory', 'digital-art', 'art-writing', 'surveillance', 'fiction', 'ephemera', 'comics', 'posters', 'artworks', 'vinyl']);
       expect(wings[0].isDefault).to.equal(true);
       expect(wings[0].idBlock).to.deep.equal([1, 9999]);
       expect(wings.filter(w => w.isDefault)).to.have.length(1);
@@ -115,7 +115,7 @@ describe('catalog loader', () => {
 
     it('every declared wing file exists and shares the 37-column header', () => {
       const { files, columns } = loadCatalogSync();
-      expect(files).to.have.length(12);
+      expect(files).to.have.length(13);
       expect(columns).to.have.length(37);
     });
   });

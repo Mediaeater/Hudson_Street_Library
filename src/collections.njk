@@ -225,6 +225,10 @@ eleventyComputed:
         margin-bottom: 0.75rem;
     }
 
+    .collection-page--vinyl .collection-book-cover {
+        aspect-ratio: 1 / 1;
+    }
+
     .collection-book-cover img {
         max-width: 100%;
         max-height: 100%;
@@ -292,7 +296,7 @@ eleventyComputed:
 {% set noun = 'item' if pageWing and pageWing.itemPath != 'books' else 'book' %}
 
 <main>
-    <div class="collection-page">
+    <div class="collection-page{% if pageWing and pageWing.slug == 'vinyl' %} collection-page--vinyl{% endif %}">
 
         <div class="collection-masthead">
             {# Outside the art wing the eyebrow leads with a way back to the wing. #}

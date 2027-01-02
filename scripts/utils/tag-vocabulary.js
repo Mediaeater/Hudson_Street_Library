@@ -52,6 +52,12 @@ const TAG_FACETS = {
     'Self-Portraiture', 'Poetry', 'Still Life', 'Surrealism', 'Staged Photography',
     'Mail Art', 'Abstract Art', 'Dada', 'Political Art', 'Travel Photography', 'Fiction',
     'photography-artistic',
+    // vinyl
+    'House', 'Tech House', 'Progressive House', 'Deep House', 'Microhouse', 'Filter House',
+    'Garage House', 'Disco', 'Italo Disco', 'Synth-Pop', 'New Wave', 'Post-Punk', 'Electro',
+    'Funk', 'Breakbeat', 'Breaks', 'Downtempo', 'Trip Hop', 'Drum n Bass', 'Trance',
+    'Hip Hop', 'French Touch', 'Latin Freestyle', 'Minimal', 'Future Jazz',
+    'Asian Underground', "Children's Music", 'Edits',
   ],
   format: [
     'Exhibition Catalog', 'Photobook', 'Magazines', 'Limited Edition', 'Zines', 'Artist Book',
@@ -60,11 +66,15 @@ const TAG_FACETS = {
     'Monograph', 'Retrospective', 'Collaboration', 'Photographers', 'Facsimile',
     'Artist Writings', 'Ephemera', 'Posters', 'Poster', 'Broadside', 'Exhibition Poster',
     'Puzzles', "Children's Books", 'Textbook', 'Manual', 'Declassified Report', 'Museum Shop',
+    // vinyl
+    '7-inch', '10-inch', '12-inch', 'Album', 'Soundtrack', 'Compilation',
+    'White Label', 'Test Pressing', 'Bootleg', 'Unofficial', 'Promo', 'One-Sided', 'Reissue',
+    'Vinyl',
   ],
   place: [
     'New York City', 'Japanese Photography', 'American Art', 'American Photography', 'Japan',
     'France', 'Paris', 'Los Angeles', 'Swiss Art', 'Belgian Art', 'British Photography',
-    'Japanese Art', 'Mexico', 'Italy', 'Germany',
+    'Japanese Art', 'Mexico', 'Italy', 'Germany', 'UK', 'US', 'Belgium', 'Austria', 'Europe',
   ],
   period: ['1960s', '1970s', '1980s', '1990s', '2000s', '2010s', '20th Century Photography', 'World War II'],
   person: ['Richard Prince', 'Peter Hujar'],
@@ -104,6 +114,11 @@ const TAG_ALIASES = {
   'polaroid': 'Polaroids',
   // classification value -> existing tag page
   'zine': 'Zines',
+  // vinyl format shorthands
+  '7"': '7-inch',
+  '10"': '10-inch',
+  '12"': '12-inch',
+  'white-label': 'White Label',
   // people: one person, two spellings in the author columns
   'ed ruscha': 'Edward Ruscha',
   'alex da corte': 'Alex Da Corte',     // fixes the display casing of "Alex DA Corte"

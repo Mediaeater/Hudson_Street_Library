@@ -3,6 +3,8 @@
     <div class="collection-book-cover">
         {% if book | hasCover %}
             <img src="{{ book | generateCoverPath }}" alt="{{ book.title }}" loading="lazy">
+        {% elif book.collection == 'vinyl' %}
+            <img src="/assets/images/placeholder-vinyl.svg" alt="{{ book.title }}" loading="lazy">
         {% else %}
             <span class="no-cover">No cover</span>
         {% endif %}

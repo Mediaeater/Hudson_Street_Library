@@ -185,6 +185,69 @@
             margin-bottom: 1.25rem;
         }
 
+        /* Tracklist (vinyl wing) */
+        .tracklist-section {
+            margin-bottom: 2.5rem;
+        }
+
+        .tracklist-side {
+            margin-bottom: 1.25rem;
+        }
+
+        .tracklist-side:last-child {
+            margin-bottom: 0;
+        }
+
+        .tracklist-side-label {
+            font-family: 'Archivo Narrow', sans-serif;
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.14em;
+            color: #5B6B84;
+            margin-bottom: 0.5rem;
+        }
+
+        .tracklist-row {
+            display: flex;
+            align-items: baseline;
+            margin-bottom: 0.45rem;
+            gap: 0.5rem;
+        }
+
+        .tracklist-pos {
+            font-family: 'Archivo Narrow', sans-serif;
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: #a3a3a3;
+            min-width: 1.75rem;
+            flex-shrink: 0;
+        }
+
+        .tracklist-title {
+            font-family: 'Literata', Georgia, serif;
+            font-size: 14px;
+            color: #1a1a1a;
+        }
+
+        .tracklist-duration {
+            font-family: 'Archivo Narrow', sans-serif;
+            font-size: 13px;
+            color: #737373;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+
+        .cover-image--vinyl {
+            max-height: 360px;
+            max-width: 360px;
+            width: 100%;
+            aspect-ratio: 1 / 1;
+            object-fit: cover;
+        }
+
         /* Catalog Data Table */
         .catalog-data {
             margin-bottom: 2.5rem;
@@ -536,15 +599,19 @@
 
 {% include "components/site-header.njk" %}
 
+{% set isVinyl = book.collection == 'vinyl' %}
+{% set vMeta = vinylMeta[book.id] if isVinyl and vinylMeta else null %}
+{% set fallbackCover = '/assets/images/placeholder-vinyl.svg' if isVinyl else '/assets/images/placeholder-book.svg' %}
 <main class="container">
     <!-- Cover Image -->
     <div class="cover-section">
-        {% set coverPath = book | generateCoverPath %}
+        {% set hasBookCover = book | hasCover %}
+        {% set coverPath = (book | generateCoverPath) if hasBookCover else fallbackCover %}
         <img src="{{ coverPath }}"
              alt="{{ book.title }} by {{ book.author_full_name }}"
-             class="cover-image"
-             {% if not (book | hasCover) %}style="opacity: 0.3;"{% endif %}
-             onerror="this.onerror=null; this.src='/assets/images/placeholder-book.svg'; this.style.opacity='0.3';">
+             class="cover-image{% if isVinyl %} cover-image--vinyl{% endif %}"
+             {% if not hasBookCover and not isVinyl %}style="opacity: 0.3;"{% endif %}
+             onerror="this.onerror=null; this.src='{{ fallbackCover }}';{% if not isVinyl %} this.style.opacity='0.3';{% endif %}">
     </div>
 
     <!-- Title -->
@@ -556,9 +623,9 @@
     <div class="author">
         <span class="by">by</span>
         {% if safeArtistUrl %}
-            <a href="{{ safeArtistUrl }}" target="_blank" rel="noopener noreferrer">{{ book.author_full_name or 'Unknown Author' }}</a>
+            <a href="{{ safeArtistUrl }}" target="_blank" rel="noopener noreferrer">{{ book.author_full_name or ('Unknown Artist' if isVinyl else 'Unknown Author') }}</a>
         {% else %}
-            {{ book.author_full_name or 'Unknown Author' }}
+            {{ book.author_full_name or ('Unknown Artist' if isVinyl else 'Unknown Author') }}
         {% endif %}
     </div>
 
@@ -571,8 +638,9 @@
                 {{ book.publisher }}
             {% endif %}
         {% else %}
-            Publisher Unknown
+            {{ 'Label Unknown' if isVinyl else 'Publisher Unknown' }}
         {% endif %}
+        {% if isVinyl and vMeta and vMeta.catalogue_no %} · {{ vMeta.catalogue_no }}{% endif %}
         {% if book.publication_year %} · {{ book.publication_year }}{% endif %}
         {% if book.binding %} · {{ book.binding }}{% endif %}
     </div>
@@ -610,6 +678,30 @@
     </section>
     {% endif %}
 
+    {% if isVinyl and vMeta and vMeta.sides and vMeta.sides.length %}
+    <hr class="separator">
+
+    <!-- Tracklist -->
+    <div class="tracklist-section">
+        <h2 class="section-heading">Tracklist</h2>
+        {% for sideGroup in vMeta.sides %}
+        <div class="tracklist-side">
+            <div class="tracklist-side-label">{{ sideGroup.side }}</div>
+            {% for track in sideGroup.tracks %}
+            <div class="tracklist-row">
+                {% if track.pos %}<span class="tracklist-pos">{{ track.pos }}</span>{% endif %}
+                <span class="tracklist-title">{{ track.title }}</span>
+                {% if track.duration %}
+                <span class="catalog-dots"></span>
+                <span class="tracklist-duration">{{ track.duration }}</span>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
     <hr class="separator">
 
     <!-- Catalog Data -->
@@ -617,7 +709,7 @@
         <h2 class="section-heading">Details</h2>
 
         <div class="catalog-row">
-            <span class="catalog-label">Publisher</span>
+            <span class="catalog-label">{{ 'Label' if isVinyl else 'Publisher' }}</span>
             <span class="catalog-dots"></span>
             <span class="catalog-value">
                 {% if book.publisher %}
@@ -642,29 +734,49 @@
         </div>
         {% endif %}
 
+        {% if isVinyl %}
+        <div class="catalog-row">
+            <span class="catalog-label">Catalogue No.</span>
+            <span class="catalog-dots"></span>
+            <span class="catalog-value{% if not (vMeta and vMeta.catalogue_no) %} empty{% endif %}">{{ (vMeta and vMeta.catalogue_no) or '—' }}</span>
+        </div>
+        {% endif %}
+
         <div class="catalog-row">
             <span class="catalog-label">Year</span>
             <span class="catalog-dots"></span>
             <span class="catalog-value{% if not book.publication_year %} empty{% endif %}">{{ book.publication_year or '—' }}</span>
         </div>
 
+        {% if isVinyl and vMeta and vMeta.country %}
+        <div class="catalog-row">
+            <span class="catalog-label">Country</span>
+            <span class="catalog-dots"></span>
+            <span class="catalog-value">{{ vMeta.country }}</span>
+        </div>
+        {% endif %}
+
+        {% if not isVinyl %}
         <div class="catalog-row">
             <span class="catalog-label">ISBN</span>
             <span class="catalog-dots"></span>
             <span class="catalog-value{% if not book.isbn_asin %} empty{% endif %}">{{ book.isbn_asin or '—' }}</span>
         </div>
+        {% endif %}
 
         <div class="catalog-row">
-            <span class="catalog-label">Format</span>
+            <span class="catalog-label">{{ 'Pressing' if isVinyl else 'Format' }}</span>
             <span class="catalog-dots"></span>
             <span class="catalog-value{% if not book.binding %} empty{% endif %}">{{ book.binding or '—' }}</span>
         </div>
 
+        {% if not isVinyl %}
         <div class="catalog-row">
             <span class="catalog-label">Pages</span>
             <span class="catalog-dots"></span>
             <span class="catalog-value{% if not book.page_count %} empty{% endif %}">{{ book.page_count or '—' }}</span>
         </div>
+        {% endif %}
 
         <div class="catalog-row">
             <span class="catalog-label">Dimensions</span>
@@ -839,7 +951,7 @@
         {% set curatedAuthorPage = handAuthorPage or (person.url if person else '') %}
         {% if curatedAuthorPage or totalByAuthor > 12 %}
         <a href="{% if curatedAuthorPage %}{{ curatedAuthorPage }}{% else %}/search/?author={{ book.author_last | urlencode }}{% endif %}" class="view-all-link"{% if not curatedAuthorPage %} rel="nofollow"{% endif %}>
-            {% if person and not handAuthorPage %}View all books by {{ person.label }}{% else %}View all {{ totalByAuthor }} books by {{ book.author_full_name }}{% endif %} →
+            {% if person and not handAuthorPage %}View all {{ 'records' if isVinyl else 'books' }} by {{ person.label }}{% else %}View all {{ totalByAuthor }} {{ 'records' if isVinyl else 'books' }} by {{ book.author_full_name }}{% endif %} →
         </a>
         {% endif %}
     </div>
