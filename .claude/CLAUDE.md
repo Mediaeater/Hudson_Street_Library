@@ -85,6 +85,7 @@ stream, or a shelf of similarly-worded magazine rows reports phantom hits.
 ### Adding Books
 
 - Use the `add-book` skill (it delegates research to `research-asst`); interactive manual entry is `npm run add`.
+- For bulk/parallel backfills of missing write-ups or cover art, use the `catalog-backfill` skill (`.claude/skills/catalog-backfill/SKILL.md`) with `scripts/apply-book-batch.js` and `scripts/covers/attach-batch.js` (staged fan-out + single-writer apply).
 - Never automate the interactive script via stdin; write Node scripts using CSVHandler instead.
 - Cover naming, `image_url` leading-slash rule, and the post-add checklist live in the `add-book` skill.
 
